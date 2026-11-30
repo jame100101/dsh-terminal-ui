@@ -12,6 +12,9 @@ import type { TuiStore, PendingImageChip } from '../src/store'
 import type { TuiNode } from '../src/types'
 const COLUMNS = 100
 const ROWS = 30
+const imagePaste = process.platform === 'win32'
+  ? { key: 'Alt+V', sequence: '\x1bv' }
+  : { key: 'Ctrl+V', sequence: '\x16' }
 class Capture extends Writable {
   output = ''
   columns = COLUMNS
@@ -176,7 +179,7 @@ function publishImages(store: TuiStore, resources: readonly string[]): void {
 const composer = (capture: Capture): string => capture.screenLines().find(line => line.trimStart().startsWith('❯')) ?? ''
 
 describe('Phase 2 Ctrl+S complete draft transactions', () => {
-  it('retains the active draft while image intake is pending', async () => {
+  it(`retains the active draft while ${imagePaste.key} image intake is pending`, async () => {
     let release!: () => void
     const ready = new Promise<void>(resolve => { release = resolve })
     let active!: TuiStore
@@ -189,7 +192,7 @@ describe('Phase 2 Ctrl+S complete draft transactions', () => {
     active = fixture.store
     try {
       await fixture.type('original')
-      await fixture.type('\x16')
+      await fixture.type(imagePaste.sequence)
       await fixture.type('\x13')
       expect(composer(fixture.capture)).toContain('original')
       expect(restore).not.toHaveBeenCalled()
@@ -236,7 +239,7 @@ describe('Phase 2 Ctrl+S complete draft transactions', () => {
     } finally { fixture.unmount() }
   })
 
-  it('swaps collapsed paste resources and image registry identities without sending capsules', async () => {
+  it(`swaps collapsed paste resources and ${imagePaste.key} images without sending capsules`, async () => {
     let active!: TuiStore
     const submit = vi.fn()
     const registry = new DraftImageRegistry()
@@ -249,7 +252,7 @@ describe('Phase 2 Ctrl+S complete draft transactions', () => {
     const pasted = Array.from({ length: 20 }, (_, index) => `中文 ${index} 😀`).join('\n')
     try {
       await fixture.type('picture')
-      await fixture.type('\x16')
+      await fixture.type(imagePaste.sequence)
       await fixture.type('\x13')
       await fixture.type(`\x1b[200~${pasted}\x1b[201~`)
       expect(composer(fixture.capture)).toContain('[Pasted text #1')

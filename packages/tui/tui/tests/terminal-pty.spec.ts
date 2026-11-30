@@ -26,13 +26,13 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, milliseconds))
 }
 
-async function waitFor(check: () => boolean, timeoutMs = 10_000): Promise<void> {
+async function waitFor(check: () => boolean, timeoutMs = 10_000, describeTimeout = () => 'timed out waiting for PTY terminal state'): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (check()) return
     await delay(20)
   }
-  throw new Error('timed out waiting for PTY terminal state')
+  throw new Error(describeTimeout())
 }
 
 interface PtyHarness {
@@ -173,7 +173,17 @@ describe('production TUI through a real PTY', () => {
       TERM: 'dumb', FORCE_COLOR: '0', NO_COLOR: '1', DSH_TUI_REDUCED_MOTION: '1', TUI_PTY_STATIC_BUSY: '1',
     })
     await waitFor(() => harness.terminal.buffer.active.type === 'alternate' && caretIsOnComposer(harness.terminal))
-    await harness.send('中文 draft')
+    const enterDraft = async (input: string, expected: string): Promise<void> => {
+      const offset = harness.output().length
+      harness.pty.write(input)
+      await waitFor(
+        () => screenLines(harness.terminal).some(line => line.trimStart().startsWith('❯') && line.includes(expected)),
+        10_000,
+        () => `expected ${JSON.stringify(expected)} after writing ${JSON.stringify(input)}\n` +
+          `${screenLines(harness.terminal).join('\n')}\nPTY bytes: ${JSON.stringify(harness.output().slice(offset).slice(-1500))}`,
+      )
+    }
+    await enterDraft('中文 draft', '中文 draft')
     const screen = screenLines(harness.terminal).join('\n')
     expect(screen).toContain('中文 draft')
     expect(screen).toContain('read only')
@@ -184,8 +194,7 @@ describe('production TUI through a real PTY', () => {
     const quietOutput = harness.output().length
     await delay(650)
     expect(harness.output().length).toBe(quietOutput)
-    await harness.send(' ok')
-    expect(screenLines(harness.terminal).join('\n')).toContain('中文 draft ok')
+    await enterDraft(' ok', '中文 draft ok')
     await harness.send('\x03'); await harness.send('\x03'); await harness.waitForExit()
     expect(harness.terminal.buffer.active.type).toBe('normal')
   }, 30_000)

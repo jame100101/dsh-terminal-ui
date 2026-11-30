@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const pty = require('node-pty')
+const { Terminal } = require('@xterm/headless')
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const DSH_VERSION = '0.2.3-alpha.3'
 const PLUGIN_NAME = '@jame100101/dsh-tui'
@@ -101,45 +102,66 @@ function withPrependedPath(env, directory) {
   return next
 }
 
-function bootPty(executable, args, options) {
-  return new Promise((resolvePromise, reject) => {
-    const child = pty.spawn(executable, args, {
-      cols: 100,
-      rows: 30,
-      cwd: options.cwd,
-      env: options.env,
-    })
+function bootPty(route, executable, args, { cwd, env, diagnosticPath }) {
+  return new Promise((resolveBoot, reject) => {
+    const terminal = new Terminal({ cols: 100, rows: 30, allowProposedApi: true })
+    const child = pty.spawn(executable, args, { cols: terminal.cols, rows: terminal.rows, cwd, env })
+    const started = Date.now()
+    let phase = 'readiness'
     let output = ''
-    let stopping = false
-    const startedAt = Date.now()
-    const timeout = setTimeout(() => {
-      child.kill()
-      reject(new Error(`verify-official-plugin: PTY boot timed out\n${output.slice(-8_000)}`))
-    }, 30_000)
-    const stopWhenReady = () => {
-      // Current chrome omits the legacy idle label. Require the rendered
-      // composer and mounted bracketed-paste input protocol instead.
-      if (stopping || !output.includes('DSH-TUI') || !output.includes('❯') || !output.includes('\x1b[?2004h')) return
-      if (options.diagnosticPath !== undefined && !existsSync(options.diagnosticPath)) return
-      stopping = true
-      child.write('\x03')
-      setTimeout(() => child.write('\x03'), 250)
+    let pasteEnabled = false
+    let timer
+
+    const trace = message => console.error(`[PTY ${route} +${Date.now() - started}ms] ${message}`)
+    const screen = () => {
+      const buffer = terminal.buffer.active
+      return Array.from({ length: terminal.rows }, (_, row) =>
+        buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '').join('\n')
     }
+    function startPhase(next, budget) {
+      clearTimeout(timer)
+      phase = next
+      // All phases share the original 30-second upper bound.
+      timer = setTimeout(() => {
+        const detail = `diagnostic=${existsSync(diagnosticPath)} paste=${pasteEnabled}`
+        const error = new Error(`${route}: timed out during ${phase} (${detail})\n${screen()}\nPTY tail: ${JSON.stringify(output.slice(-8000))}`)
+        child.kill()
+        reject(error)
+      }, Math.min(budget, 30_000 - (Date.now() - started)))
+    }
+    startPhase('readiness', 30_000)
+    terminal.onData(reply => child.write(reply))
     child.onData(chunk => {
-      output += chunk
-      if (output.length > 200_000) output = output.slice(-200_000)
-      stopWhenReady()
+      output = (output + chunk).slice(-16_000)
+      pasteEnabled ||= output.includes('\x1b[?2004h')
+      terminal.write(chunk, () => {
+        const frame = screen()
+        if (phase === 'readiness' && pasteEnabled && frame.includes('DSH-TUI') &&
+            frame.includes('❯') && existsSync(diagnosticPath)) {
+          trace('ready; testing composer input')
+          startPhase('composer echo', 10_000)
+          child.write('pty-probe')
+        } else if (phase === 'composer echo' && /❯\s*pty-probe/.test(frame)) {
+          trace('composer echoed probe; sending Ctrl+C 1')
+          startPhase('first Ctrl+C acknowledgement', 10_000)
+          child.write('\x03')
+        } else if (phase === 'first Ctrl+C acknowledgement' &&
+            (frame.includes('2 秒内再按 Ctrl+C 退出') || frame.includes('press Ctrl+C again within 2s to exit'))) {
+          trace('first Ctrl+C acknowledged; sending Ctrl+C 2')
+          startPhase('child exit', 10_000)
+          child.write('\x03')
+        }
+      })
     })
     child.onExit(({ exitCode, signal }) => {
-      clearTimeout(timeout)
-      // Node 22 and ConPTY report this ready-state Ctrl-C as a handled exit;
-      // Node 24's POSIX PTY reports the same requested stop as signal code 130.
-      const requestedStop = exitCode === 0 || exitCode === 130
-      if (!stopping || !requestedStop) {
-        reject(new Error(`verify-official-plugin: PTY exited ${String(exitCode)} (${String(signal)})\n${output.slice(-8_000)}`))
-        return
+      clearTimeout(timer)
+      trace(`exit code=${exitCode} signal=${signal} phase=${phase}`)
+      terminal.dispose()
+      if (phase !== 'child exit' || (exitCode !== 0 && exitCode !== 130) || (signal && signal !== 2)) {
+        reject(new Error(`${route}: unexpected exit during ${phase}\nPTY tail: ${JSON.stringify(output.slice(-8000))}`))
+      } else {
+        resolveBoot({ durationMs: Date.now() - started })
       }
-      resolvePromise({ durationMs: Date.now() - startedAt, output })
     })
   })
 }
@@ -246,7 +268,7 @@ async function main() {
 
   const diagnosticPath = join(dshHome, 'tui-runtime-diagnostic.json')
   const runtimeEnv = { ...commonEnv, DSH_TUI_RUNTIME_DIAGNOSTIC: diagnosticPath }
-  const directBoot = await bootPty(process.execPath, [dshBin, '--profile', 'tui'], {
+  const directBoot = await bootPty('official dsh', process.execPath, [dshBin, '--profile', 'tui'], {
     cwd: clean,
     env: runtimeEnv,
     diagnosticPath,
@@ -270,7 +292,7 @@ async function main() {
   const help = run(process.execPath, [launcher, '--help'], { cwd: clean, capture: true }).stdout
   assert(help.includes('--fork-session') && help.includes('--print'), 'dsh-tui --help omitted compatibility flags')
   unlinkSync(diagnosticPath)
-  const launcherBoot = await bootPty(process.execPath, [launcher], {
+  const launcherBoot = await bootPty('launcher DSH_BIN', process.execPath, [launcher], {
     cwd: clean,
     env: { ...runtimeEnv, DSH_BIN: dshBin },
     diagnosticPath,
@@ -280,7 +302,7 @@ async function main() {
   const pathBinDir = join(clean, 'node_modules', '.bin')
   const expectedPathEntry = join(pathBinDir, process.platform === 'win32' ? 'dsh.cmd' : 'dsh')
   assert(statSync(expectedPathEntry).isFile(), `npm PATH entry is missing: ${expectedPathEntry}`)
-  const launcherPathBoot = await bootPty(process.execPath, [launcher], {
+  const launcherPathBoot = await bootPty('launcher PATH', process.execPath, [launcher], {
     cwd: clean,
     env: withPrependedPath(runtimeEnv, pathBinDir),
     diagnosticPath,

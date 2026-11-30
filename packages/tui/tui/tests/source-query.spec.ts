@@ -1,4 +1,5 @@
-import { readFile, stat, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
+import { assertPrivateFile } from './fixtures/assert-private-file.mjs'
 import { dirname } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -84,7 +85,7 @@ it('masks before pagination/export without mutating host secrets', async () => {
   const path = await exportToolSource(document)
   try {
     expect(await readFile(path, 'utf8')).toBe(document.text)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    assertPrivateFile(path)
   } finally { await rm(dirname(path), { recursive: true }) }
   expect(JSON.stringify(events)).toContain(token)
 })

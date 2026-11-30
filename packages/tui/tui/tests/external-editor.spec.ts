@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -20,15 +21,18 @@ it('fails explicitly without VISUAL/EDITOR configuration', async () => {
 it('runs a real editor process with private file, literal arguments and cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-editor-test-'))
   const script = join(root, 'editor fixture.mjs'); const probe = join(root, 'probe.json')
-  await writeFile(script, `import {readFile,writeFile,stat} from 'node:fs/promises';
+  await writeFile(script, `import {readFile,writeFile} from 'node:fs/promises';
+import {assertPrivateFile} from ${JSON.stringify(new URL('./fixtures/assert-private-file.mjs', import.meta.url).href)};
 const file=process.argv.at(-1); const before=await readFile(file,'utf8');
-await writeFile(process.env.PROBE,JSON.stringify({file,mode:(await stat(file)).mode&511,cwd:process.cwd(),arg:process.argv[2],before}));
+assertPrivateFile(file);
+await writeFile(process.env.PROBE,JSON.stringify({file,cwd:process.cwd(),arg:process.argv[2],before}));
 await writeFile(file,before+'\\n已编辑 😀');`)
   try {
     const edited = await runExternalEditor('原稿', { cwd: root, env: { ...process.env, VISUAL: `"${process.execPath}" "${script}" 'literal $HOME;value'`, EDITOR: 'not-used', PROBE: probe } })
     expect(edited).toBe('原稿\n已编辑 😀')
     const data = JSON.parse(await readFile(probe, 'utf8'))
-    expect(data).toMatchObject({ mode: 0o600, cwd: await realpath(root), arg: 'literal $HOME;value', before: '原稿' })
+    expect(realpathSync.native(data.cwd)).toBe(realpathSync.native(root))
+    expect(data).toMatchObject({ arg: 'literal $HOME;value', before: '原稿' })
     await expect(stat(data.file)).rejects.toThrow()
   } finally { await rm(root, { recursive: true, force: true }) }
 })
