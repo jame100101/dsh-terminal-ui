@@ -14,13 +14,15 @@ export function assertPrivateFile(file) {
   // NTFS files inherit the user temp directory's ACL. stat.mode only exposes writability.
   const broadReaders = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
     $ErrorActionPreference = 'Stop'
-    $acl = Get-Acl -LiteralPath $env:DSH_TEST_FILE
+    $acl = [System.IO.File]::GetAccessControl($env:DSH_TEST_FILE)
     $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
     $read = [System.Security.AccessControl.FileSystemRights]::ReadData
-    $rules | Where-Object {
-      $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $read) -and
-      $_.IdentityReference.Value -in 'S-1-1-0','S-1-5-11','S-1-5-32-545'
-    } | ForEach-Object { $_.IdentityReference.Value }
+    foreach ($rule in $rules) {
+      if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $read) -and
+          $rule.IdentityReference.Value -in 'S-1-1-0','S-1-5-11','S-1-5-32-545') {
+        $rule.IdentityReference.Value
+      }
+    }
   `], { encoding: 'utf8', env: { ...process.env, DSH_TEST_FILE: file } })
   assert.equal(broadReaders.trim(), '', 'private file grants read access to a broad Windows group')
 }
