@@ -25,7 +25,7 @@ import {
 /** Inputs that vary by profile deployment. */
 export interface PluginToggleOptions {
   /** Active Cordis root whose Loader hot-applies the profile patch. */
-  ctx: Context
+  ctx: Pick<Context, 'on'> & { loader: { entries(): Iterable<LoaderEntryView> } }
   /** Absolute user profile patch path watched by the launcher. */
   patchPath: string
   /** Bare Loader entry id selected in the settings page. */
@@ -76,7 +76,7 @@ interface LoaderStateWaiter {
 }
 
 export function createLoaderStateWaiter(
-  ctx: Context,
+  ctx: PluginToggleOptions['ctx'],
   patchPath: string,
   id: string,
   enabled: boolean | null,
@@ -91,16 +91,15 @@ export function createLoaderStateWaiter(
       if (settled) return
       settled = true
       clearTimeout(timer)
+      const errors: unknown[] = []
       for (const dispose of disposers) {
-        try {
-          dispose()
-        } catch {
-          // One already-disposed Loader listener does not affect the result.
-        }
+        try { dispose() } catch (cause) { errors.push(cause) }
       }
+      if (errors.length) { reject(new AggregateError(errors, 'Could not release Loader subscriptions', { cause: error })); return }
       if (error === undefined) resolve()
       else reject(error)
     }
+    let lastReadError: unknown
     const check = (): void => {
       try {
         const entry = profilePatchEntry([...ctx.loader.entries()], id)
@@ -109,25 +108,23 @@ export function createLoaderStateWaiter(
         if (enabled && entry.fiber?.state !== FiberState.ACTIVE) return
         if (!enabled && entry.fiber !== undefined && entry.fiber.state !== FiberState.DISPOSED) return
         finish()
-      } catch {
-        // A Loader tree replacement can make one observation race disposal;
-        // its next lifecycle event retries against the settled tree.
+      } catch (error) {
+        // A tree replacement can race disposal. Preserve the last read failure for the timeout.
+        lastReadError = error
       }
     }
     const timer = setTimeout(() => {
-      finish(new Error(`timed out after ${timeoutMs}ms waiting for Loader entry ${id}`))
+      finish(new Error(`timed out after ${timeoutMs}ms waiting for Loader entry ${id} in ${patchPath}`, { cause: lastReadError }))
     }, timeoutMs)
     timer.unref()
-    disposers.push(ctx.on('internal/status', check, { global: true }))
+    disposers.push(ctx.on('internal/status', fiber => {
+      if (fiber.state === FiberState.FAILED && profilePatchEntry([...ctx.loader.entries()], id)?.fiber === fiber) {
+        void fiber.await().catch((cause: unknown) => finish(cause instanceof Error ? cause : new Error(String(cause))))
+      } else check()
+    }, { global: true }))
     disposers.push(ctx.on('loader/config-update', check, { global: true }))
     disposers.push(ctx.on('app-boot/config-reload', check, { global: true }))
     disposers.push(ctx.on('loader/partial-dispose', check, { global: true }))
-    disposers.push(ctx.on('internal/dispatch', (_mode, eventName, args) => {
-      const failedPath: unknown = args[0]
-      if (eventName !== 'hmr/config-update-failed' || failedPath !== patchPath) return
-      const cause: unknown = args[1]
-      finish(cause instanceof Error ? cause : new Error(String(cause)))
-    }, { global: true }))
     disposeWaiter = () => { finish() }
     check()
   })

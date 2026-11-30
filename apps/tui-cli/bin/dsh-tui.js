@@ -42,32 +42,28 @@ export const INTERACTIVE_TERMINAL_RESET = [
 /**
  * Restore the parent terminal after an interactive child exits, including a
  * native fatal exit that bypassed every cleanup hook in the child process.
- * @param stream - parent stdout, or a terminal fixture under tests.
- * @returns nothing.
  */
 export function restoreInteractiveTerminal(stream = process.stdout) {
   if (stream.isTTY !== true) return
   try {
     stream.write(INTERACTIVE_TERMINAL_RESET)
-  } catch {
-    // Parent stdout may already be closed after a native child fatal.
+  } catch (error) {
+    if (error?.code !== 'EPIPE' && error?.code !== 'ERR_STREAM_DESTROYED') process.stderr.write('dsh-tui: could not reset parent terminal modes\n')
   }
 }
 
-/** This package's version, read from its own manifest (bin/ sits one level under the package root). */
 function readVersion() {
   const manifest = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
-  return typeof manifest.version === 'string' ? manifest.version : '0.0.0'
+  if (typeof manifest.version !== 'string' || !manifest.version) throw new Error('dsh-tui package manifest is missing its version')
+  return manifest.version
 }
 
-/** Whether a thrown value is a commander control-flow error (help, version, parse rejection). */
 function isCommanderError(error) {
   return typeof error === 'object' && error !== null
     && typeof error.code === 'string' && error.code.startsWith('commander.')
     && typeof error.exitCode === 'number'
 }
 
-/** Declare the dsh-tui UX grammar on a fresh commander program. */
 function buildProgram() {
   const program = new Command()
   program
@@ -98,9 +94,6 @@ Examples:
  * `dsh --profile tui`. Value-carrying flags use the `--flag=value` form so a
  * task or query starting with `-` can never be mistaken for an option.
  * Conflicts are usage mistakes and throw commander errors with exit code 2.
- * @param options - the parsed option object (task, continue, resume, forkSession, print).
- * @param program - the owning program, for usage errors.
- * @returns the internal argv, `--profile tui` first.
  */
 export function translateDshTuiArgs(options, program) {
   const resumeValue = options.resume
@@ -132,9 +125,6 @@ export function translateDshTuiArgs(options, program) {
  * text through the supplied streams. Help and version throw a normalized
  * error with exit code 0 (nothing runs); every usage rejection throws with
  * exit code 2; a successful parse returns the internal argv.
- * @param argv - the raw CLI argv (without node and the script path).
- * @param streams - where commander writes (process streams in production, silent fakes in tests).
- * @returns the translated internal argv.
  */
 export function parseDshTuiArgs(argv, streams = { stdout: process.stdout, stderr: process.stderr }) {
   const program = buildProgram()
@@ -160,12 +150,10 @@ export function parseDshTuiArgs(argv, streams = { stdout: process.stdout, stderr
 }
 
 /** Harness versions this plugin-mode launcher will spawn. */
-export const COMPATIBLE_DSH_VERSIONS = Object.freeze(['0.2.1-rc.2'])
+export const COMPATIBLE_DSH_VERSIONS = Object.freeze(['0.2.3-alpha.3'])
 
 /**
  * Whether a dsh package version is in the plugin-mode compatibility set.
- * @param version - the `package.json` version of `@deepseek-ai/dsh`.
- * @returns true when plugin mode may spawn that install.
  */
 export function isCompatibleDshVersion(version) {
   return COMPATIBLE_DSH_VERSIONS.includes(version)
@@ -173,8 +161,6 @@ export function isCompatibleDshVersion(version) {
 
 /**
  * Read the dsh package version next to a JS bin (`lib/bin.js` → `package.json`).
- * @param jsPath - absolute path to the dsh JS entry.
- * @returns the version string, or undefined when the manifest is missing.
  */
 export function readDshVersionFromBin(jsPath) {
   try {
@@ -187,9 +173,6 @@ export function readDshVersionFromBin(jsPath) {
 
 /**
  * Resolve an official dsh JS bin from `DSH_BIN` or PATH. Never installs.
- * @param env - process environment (injectable under tests).
- * @returns the absolute JS bin path.
- * @throws when no compatible official dsh is configured or found.
  */
 export function resolveOfficialDshBin(env = process.env) {
   const configured = env.DSH_BIN
@@ -218,8 +201,6 @@ export function resolveOfficialDshBin(env = process.env) {
 
 /**
  * Locate `dsh` on PATH without a shell.
- * @param env - environment providing PATH.
- * @returns the first resolved command path, or undefined.
  */
 function lookupDshCommand(env) {
   const pathEntry = Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
@@ -241,7 +222,6 @@ function lookupDshCommand(env) {
   return undefined
 }
 
-/** Return one existing regular file in canonical filesystem spelling. */
 function canonicalFile(path) {
   try {
     if (!statSync(path).isFile()) return undefined
@@ -253,8 +233,6 @@ function canonicalFile(path) {
 
 /**
  * Map an npm/global `dsh` shim to its JS entry.
- * @param commandPath - PATH resolution of `dsh` or `dsh.cmd`.
- * @returns the JS bin, or undefined when the layout is unrecognized.
  */
 function officialJsFromCommand(commandPath) {
   const canonicalCommand = canonicalFile(commandPath)
@@ -279,9 +257,6 @@ function officialJsFromCommand(commandPath) {
  * Check the installed `tui` profile through the compatible official dsh
  * installation's public home-path resolver. The launcher does not guess the
  * default home and does not create or mutate a profile.
- * @param dshBinPath - compatible official dsh JS entry.
- * @param env - launcher environment.
- * @returns an actionable diagnostic when the TUI bundle is absent.
  */
 export async function missingTuiProfileMessage(dshBinPath, env = process.env) {
   const officialRequire = createRequire(dshBinPath)
@@ -297,14 +272,12 @@ export async function missingTuiProfileMessage(dshBinPath, env = process.env) {
   }
   const bundles = manifest?.dsh?.profile?.bundles
   if (Array.isArray(bundles) && bundles.includes(TUI_PLUGIN_NAME)) return undefined
-  return `the tui profile does not have ${TUI_PLUGIN_NAME} installed\n\nRun:\n\n  dsh plugin --profile tui add ${TUI_PLUGIN_NAME}`
+  return `the tui profile does not have ${TUI_PLUGIN_NAME} installed\n\nRun:\n\n  dsh plugin --profile tui add ${TUI_PLUGIN_NAME}@${readVersion()}`
 }
 
 /**
  * Resolve the compatible official dsh bin this wrapper spawns. `DSH_BIN`
  * takes precedence over PATH; the launcher never installs or upgrades dsh.
- * @param env - process environment (injectable under tests).
- * @returns the absolute bin path.
  */
 export function resolveDshBinPath(env = process.env) {
   return resolveOfficialDshBin(env)
@@ -312,8 +285,6 @@ export function resolveDshBinPath(env = process.env) {
 
 /**
  * Default diagnostic sink used when `runDsh` does not inject one.
- * @param chunk - text to write.
- * @returns nothing.
  */
 export function writeLauncherStderr(chunk) {
   process.stderr.write(chunk)
@@ -325,12 +296,6 @@ export function writeLauncherStderr(chunk) {
  * and SIGTERM to the child, and return the child's exit code. The child's
  * launcher owns teardown and its own signal exit codes; the wrapper only
  * mirrors what it reports.
- * @param translated - the internal argv (`--profile tui` first).
- * @param spawnImpl - the spawn function (real `spawn` in production, a fake in tests).
- * @param writeErr - diagnostic sink (process.stderr in production).
- * @param restoreTerminal - parent-process terminal reset hook.
- * @param env - launcher environment, injectable under tests.
- * @returns the exit code to report.
  */
 export async function runDsh(
   translated,
@@ -359,7 +324,11 @@ export async function runDsh(
     stdio: 'inherit',
     env: { ...env, NODE_ENV: 'production' },
   })
-  const forward = (signal) => { try { child.kill(signal) } catch {} }
+  const forward = signal => {
+    try { child.kill(signal) } catch (error) {
+      if (error?.code !== 'ESRCH') writeErr(`dsh-tui: forwarding ${signal}: ${error.message}\n`)
+    }
+  }
   const onSigint = () => forward('SIGINT')
   const onSigterm = () => forward('SIGTERM')
   process.on('SIGINT', onSigint)

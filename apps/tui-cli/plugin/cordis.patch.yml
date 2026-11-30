@@ -40,7 +40,6 @@
           - command-compact
           - tool-result-pruner
           - tool-subagent-control
-          - tool-subagent-list-agents
           - tool-subagent
           - tool-subagent-fork
           - workflow-ptc
@@ -48,6 +47,10 @@
           - agent-instructions
           - tool-todo
           - tool-web
+
+    - id: mcp-manager
+      name: '@deepseek-ai/dsh-mcp-manager'
+      inject: [credentials]
 
     # The host half of the self-modification toolset (cordisInspect +
     # dynamicCordisRunner). The `cordis` agent preset's tool-cordis row waits
@@ -125,9 +128,6 @@
 - id: tool-subagent-control
   disabled: true
 
-- id: tool-subagent-list-agents
-  disabled: true
-
 - id: tool-subagent
   disabled: true
 
@@ -154,10 +154,7 @@
 - id: tool-plugin-manager
   disabled: true
 
-- insert:
-    - id: cordis-inspect-providers
-      name: '@deepseek-ai/dsh-tool-cordis/host'
-    - id: agent-preset-registry
-      name: '@deepseek-ai/dsh-agent-preset-registry'
-      config:
-        default: standard
+- id: agent-preset-registry
+  disabled: false
+  config:
+    default: standard

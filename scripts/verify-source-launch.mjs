@@ -52,4 +52,4 @@ for (let pass = 0; pass < 2; pass++) {
 const after = await readFile(credential).catch(() => null)
 assert(before === null ? after === null : after !== null && before.equals(after), 'credential bytes changed')
 checks.push('existing credential file unchanged; value not read into logs')
-await writeFile(destination, JSON.stringify({ status: 'PASS', harness: '0.2.1-rc.2', sourceEntry: resolve('scripts/start-source.mjs'), home, checks, limitations: 'Named-pasteboard native conversion and keyboard tests are separate; no physical Cmd+V or provider image request.' }, null, 2) + '\n')
+await writeFile(destination, JSON.stringify({ status: 'PASS', harness: '0.2.3-alpha.3', sourceEntry: resolve('scripts/start-source.mjs'), home, checks, limitations: 'Named-pasteboard native conversion and keyboard tests are separate; no physical Cmd+V or provider image request.' }, null, 2) + '\n')

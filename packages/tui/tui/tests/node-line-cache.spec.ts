@@ -44,6 +44,7 @@ describe('fold heap working set', () => {
           chunk: { type: 'text-delta', index: 0, text: `answer ${turn}` },
         }), scratch)
         fold = applyEvent(fold, event('assistant/message', turn * 10 + 3, {
+          stream: [{ type: 'chunk', time: turn * 10 + 2, chunk: { type: 'text-delta', index: 0, text: `answer ${turn}` } }],
           message: { id: `m${turn}`, content: [{ type: 'text', text: `answer ${turn}` }] },
         }), scratch)
       }

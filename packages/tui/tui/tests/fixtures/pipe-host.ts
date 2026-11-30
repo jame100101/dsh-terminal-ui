@@ -32,7 +32,7 @@ const ctx = await boot('pipe-probe', config, [
   { id: 'session-telemetry-otel', disabled: true },
 ], async root => {
   root.provide('profileContext')
-  root.set('profileContext', { name: 'fixture', dir: home, patchPath: join(home, 'cordis.patch.yml'), installAnchor: anchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlays: [], telemetryDisabledEnv: '1' })
+  root.set('profileContext', { name: 'fixture', dir: home, patchPath: join(home, 'cordis.patch.yml'), installAnchor: anchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlayPaths: [], telemetryDisabledEnv: '1' })
   await root.plugin(PluginPackages, { resolution })
   provideCmdline(root, { args: process.argv.slice(2), exit: code => done.resolve(code ?? 0) })
 }, pathToFileURL(anchor).href)
@@ -43,7 +43,7 @@ const soakToolBytes = Number(process.env.DSH_HOST_SOAK_TOOL_BYTES ?? 0)
 if (!Number.isSafeInteger(soakToolBytes) || soakToolBytes < 0 || soakToolBytes > 1024 * 1024) throw new Error('Fixture payload must be 0–1 MiB')
 if (withSoakTools) ctx.tools.register(defineTool({
   name: 'soak_file_probe', description: 'Verify a disposable fixture file', parameters: {},
-  output: { schema: { type:'object', properties:{ value:{type:'string'} }, additionalProperties:false }, render: value => [{type:'text',text:value.value}] },
+  output: { schema: { type:'object', properties:{ value:{type:'string'} }, additionalProperties:false }, render: (_args, value) => [{type:'text',text:value.value}] },
   execute: async () => {
     const path = join(workspace, 'soak-file-probe.txt')
     const expected = '中文🌏' + 'x'.repeat(soakToolBytes)
@@ -65,6 +65,12 @@ class DelayedAdapter extends MockAdapter {
         yield {type:'block-end',index:0,block:{type:'tool-call',id:ToolCallId(`soak-${soakRequests}`),name:'soak_file_probe',arguments:'{}'}}
         yield {type:'finish',reason:{kind:'tool-calls'}}
         return
+      }
+      if (withSoakTools) {
+        const result = options.messages.findLast(message => message.role === 'tool')
+        if (result?.role !== 'tool' || result.isError || result.toolCallId !== `soak-${soakRequests - 1}`) {
+          throw new Error('The host did not deliver a successful soak tool result')
+        }
       }
       for (const chunk of textResponse(`soak answer ${withSoakTools ? soakRequests / 2 : soakRequests}`)) yield chunk
       return

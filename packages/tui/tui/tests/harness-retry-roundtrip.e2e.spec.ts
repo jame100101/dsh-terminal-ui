@@ -61,7 +61,7 @@ describe('official retry ownership and cancellation', () => {
     const adapter = new RetryAdapter([new LlmError('synthetic rate limit', 'RATE_LIMIT', { status: 429 }), textResponse('recovered')])
     const off = ctx.llm.registerAdapter(['retry-fixture'], adapter)
     const created = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'retry-fixture', model: 'fixture' }
+    created.agent.model.select({ provider: 'retry-fixture', model: 'fixture' })
     const reached = Promise.withResolvers<void>()
     const offEvent = ctx.on('session/event', (session, event) => { if (session === created.agent.session && event.type === 'llm/retry') reached.resolve() })
     try {
@@ -90,7 +90,7 @@ describe('official retry ownership and cancellation', () => {
     const adapter = new RetryAdapter([new LlmError('synthetic rate limit', 'RATE_LIMIT'), textResponse('must not run')], 100)
     const off = ctx.llm.registerAdapter(['retry-cancel-fixture'], adapter)
     const created = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'retry-cancel-fixture', model: 'fixture' }
+    created.agent.model.select({ provider: 'retry-cancel-fixture', model: 'fixture' })
     const reached = Promise.withResolvers<void>()
     const offEvent = ctx.on('session/event', (session, event) => { if (session === created.agent.session && event.type === 'llm/retry') reached.resolve() })
     try {
@@ -113,7 +113,7 @@ describe('official retry ownership and cancellation', () => {
     const adapter = new RetryAdapter([tool, new LlmError('synthetic auth failure', 'AUTH'), textResponse('user requested continuation')])
     const off = ctx.llm.registerAdapter(['retry-manual-fixture'], adapter)
     const created = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'retry-manual-fixture', model: 'fixture' }
+    created.agent.model.select({ provider: 'retry-manual-fixture', model: 'fixture' })
     const previous = toolExecutions
     try {
       created.agent.followup(prompt('perform operation'))

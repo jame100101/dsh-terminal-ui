@@ -10,7 +10,7 @@ import {provideCmdline} from '@deepseek-ai/dsh-cmdline'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import {it,expect,vi} from 'vitest'
 import {manageMcp} from '../src/harness/mcp-management'
-it.each(['stdio','streamable-http'] as const)('official rc.2 MCP lifecycle and tool calls: %s', {timeout:60000},async transport=>{
+it.each(['stdio','streamable-http'] as const)('official MCP lifecycle and tool calls: %s', {timeout:60000},async transport=>{
  const home=await mkdtemp(join(tmpdir(),'dsh-mcp-lifecycle-'))
  vi.stubEnv('DSH_HOME',home)
  const config=join(home,'cordis.yml'),patch=join(home,'cordis.patch.yml'),file=join(home,'server.json'),script=join(home,'server.mjs')
@@ -47,7 +47,12 @@ it.each(['stdio','streamable-http'] as const)('official rc.2 MCP lifecycle and t
   if(process.platform !== 'win32') expect((await stat(patch)).mode & 0o777).toBe(0o600)
   await manageMcp(opts,{action:'enable',id:'mcp-fixture'})
   expect(ctx.tools.get('mcp__fixture__echo')).toBeDefined()
-  const result=await ctx.tools.execute({callId:ToolCallId('fixture-call'),name:'mcp__fixture__echo',arguments:{},signal:new AbortController().signal})
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id: ToolCallId('fixture-call'), name: 'mcp__fixture__echo', arguments: '{}' }],
+    signal: new AbortController().signal,
+  })
+  expect(batch.results).toHaveLength(1)
+  const result = batch.results[0]!.result
   expect(result.isError).not.toBe(true)
   expect(JSON.stringify(result.content)).toContain('ok')
   if(transport==='streamable-http') expect(authorized).toBeGreaterThan(0)

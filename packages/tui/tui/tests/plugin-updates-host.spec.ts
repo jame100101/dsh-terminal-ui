@@ -12,7 +12,7 @@ const hostRequire = createRequire(require.resolve('@deepseek-ai/dsh-base/package
 // Resolve the installed host's public export, keeping its singleton-sensitive dependency graph.
 const { PluginManager } = await import(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-plugin-manager')).href)
 
-describe('official rc.2 plugin update lifecycle in an isolated profile', () => {
+describe('official plugin update lifecycle in an isolated profile', () => {
   it('updates a local bundle without HMR, reports pending restart, and preserves files on failed install', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-update-'))
     const profile = join(root, 'profile')
@@ -41,14 +41,15 @@ describe('official rc.2 plugin update lifecycle in an isolated profile', () => {
       ctx.provide('profileContext')
       ctx.provide('loader')
       ctx.provide('hmr')
-      ctx.set('profileContext', { name: 'fixture', dir: profile, patchPath: join(profile, 'cordis.patch.yml'), home: root, cwd: root, installAnchor: require.resolve('@deepseek-ai/dsh-base/package.json'), startedBundles: [], overlays: [], telemetryDisabledEnv: '1' })
+      ctx.set('profileContext', { name: 'fixture', dir: profile, patchPath: join(profile, 'cordis.patch.yml'), home: root, cwd: root, installAnchor: require.resolve('@deepseek-ai/dsh-base/package.json'), startedBundles: [], overlayPaths: [], telemetryDisabledEnv: '1' })
       ctx.set('loader', { entries: () => [] })
       const manager = new PluginManager(ctx, { pnpmCommand: 'pnpm', outputBytes: 65536, lockWaitMs: 1000, inspectTimeoutMs: 1000, githubConnectionTimeoutMs: 1000, idleTimeoutMs: 30000, fallbackRegistries: [] })
       const result = await manager.installBundle(source, { enabled: false, saveExact: true })
       expect(result, JSON.stringify(result)).toMatchObject({ application: 'restart-required', restartReason: 'no-hmr', version: '2.0.0' })
       expect((await manager.listBundles()).find((b: { name: string }) => b.name === 'local-update-fixture')).toMatchObject({ version: '2.0.0', enabled: false })
       const controller = new PluginUpdateController(manager)
-      expect(await controller.setEnabled('local-update-fixture', true)).toMatchObject({ application: 'restart-required', restartReason: 'no-hmr' })
+      const enabled = await controller.setEnabled('local-update-fixture', true)
+      expect(enabled, JSON.stringify(enabled)).toMatchObject({ application: 'restart-required', restartReason: 'no-hmr' })
       expect((await manager.listBundles()).find((b: { name: string }) => b.name === 'local-update-fixture')).toMatchObject({ enabled: true })
       expect(await controller.setEnabled('local-update-fixture', false)).toMatchObject({ application: 'restart-required' })
       const fresh = join(root, 'fresh-bundle')

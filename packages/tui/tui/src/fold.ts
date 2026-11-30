@@ -23,7 +23,7 @@ import type {} from '@deepseek-ai/dsh-llm-retry'
 import type {} from '@deepseek-ai/dsh-plan-mode'
 import type {} from '@deepseek-ai/dsh-goal'
 import type {} from '@deepseek-ai/dsh-tool-todo'
-import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { FoldState, GoalRow, SessionStats, TuiNode, ToolStatus } from './types'
 import { compactResultCard } from './card-project'
@@ -151,14 +151,7 @@ export function initialState(): FoldState {
  * @param cap - stop accumulating once the result reaches this many characters (0 = no cap).
  * @returns the joined text.
  */
-interface LegacyToolResultBlock {
-  type: 'tool-result'
-  toolCallId: string
-  isError?: boolean
-  content: readonly ContentBlock[]
-}
-
-function blocksText(blocks: readonly (ContentBlock | LegacyToolResultBlock)[] | undefined, cap: number): string {
+function blocksText(blocks: readonly ContentBlock[] | undefined, cap: number): string {
   if (blocks === undefined) return ''
   let out = ''
   for (const block of blocks) {
@@ -166,10 +159,6 @@ function blocksText(blocks: readonly (ContentBlock | LegacyToolResultBlock)[] | 
       case 'text':
         out += block.text
         break
-      case 'tool-result': {
-        out += blocksText(block.content, cap === 0 ? 0 : Math.max(0, cap - out.length))
-        break
-      }
       case 'image': {
         const label = block.attachment.name ?? 'image'
         out += `${out === '' || out.endsWith('\n') ? '' : '\n'}📎 ${label}`
@@ -194,41 +183,10 @@ function previewArgs(argumentsJson: string): string {
   return `${singleLine.slice(0, MAX_ARGS_PREVIEW)}…`
 }
 
-/** Preview already-normalized Code Mode dispatch arguments. */
-function previewUnknownArgs(value: unknown): string {
-  if (typeof value === 'string') return previewArgs(value)
-  try {
-    return previewArgs(JSON.stringify(value) ?? '')
-  } catch {
-    return ''
-  }
-}
-
-/**
- * Decode the paired call id and failure bit from a `tool/result` event.
- * Status uses the tool-result block's `isError`; `event.data.error` is only
- * a diagnostic supplement.
- * @param event - a session event.
- * @returns the decoded result, or null when the event is not `tool/result`.
- */
-export function decodeToolResult(event: SessionEvent): {
-  callId: string
-  isError: boolean
-  content: ContentBlock[]
-} | null {
-  if (event.type !== 'tool/result') return null
+// The tool message carries the result status. The event's error field is diagnostic.
+export function decodeToolResult(event: SessionEvent<'tool/result'>) {
   const message = event.data.message
-  if (message.role === 'tool') {
-    return { callId: String(message.toolCallId), isError: message.isError === true, content: [...message.content] }
-  }
-  // Read-only compatibility for pre-0.2 stored projections; Harness owns migration.
-  const content: readonly (ContentBlock | LegacyToolResultBlock)[] = message.content
-  const block = content.find((entry): entry is LegacyToolResultBlock => entry.type === 'tool-result')
-  return {
-    callId: block === undefined ? '' : String(block.toolCallId),
-    isError: block?.isError === true,
-    content: block === undefined ? [...message.content] : [...block.content],
-  }
+  return { callId: message.toolCallId, isError: message.isError === true, content: [...message.content] }
 }
 
 /** Index of the tool row with this call id, or -1. */
@@ -569,7 +527,7 @@ export async function foldFromLogYielding(
 export function applyEvent(state: FoldState, event: FoldEvent, scratch: FoldScratch = createScratch()): FoldState {
   // Durable settlement is authoritative for replay and live delivery alike.
   // Replace the transient body before expanding, rather than appending it twice.
-  if ((event.type === 'assistant/message' || event.type === 'assistant/attempt') && event.data.stream !== undefined) {
+  if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
     state = { ...state, live: { text: '', think: '', thinkSince: null, renderId: state.live?.renderId ?? scratch.attemptRenderId ?? event.seq } }
     for (const entry of expandAssistantStream(event.data.stream)) {
       state = applyEvent(state, { type: 'assistant/chunk', seq: event.seq, time: entry.time, data: { chunk: entry.chunk } }, scratch)
@@ -721,10 +679,9 @@ export function applyEvent(state: FoldState, event: FoldEvent, scratch: FoldScra
       break
     }
     case 'tool/result': {
-      const decoded = decodeToolResult(event)
-      const text = blocksText(event.data.message.content, MAX_TOOL_TEXT)
-      const status: ToolStatus = decoded?.isError === true ? 'error' : 'done'
-      const callId = decoded?.callId ?? ''
+      const { content, toolCallId: callId, isError } = event.data.message
+      const text = blocksText(content, MAX_TOOL_TEXT)
+      const status: ToolStatus = isError ? 'error' : 'done'
       const index = findToolByCallId(nodes, callId)
       if (index >= 0) {
         const running = nodes[index]
@@ -937,13 +894,15 @@ export function applyEvent(state: FoldState, event: FoldEvent, scratch: FoldScra
       break
     }
     case 'tool/ptc-dispatch-start': {
+      const args = event.data.arguments
+      const preview = previewArgs(typeof args === 'string' ? args : JSON.stringify(args) ?? String(args))
       nodes = appendNode(nodes, {
         kind: 'tool',
         id: event.seq,
         callId: String(event.data.subCallId),
         name: event.data.name,
         parentCallId: String(event.data.parentCallId),
-        detail: `${event.data.name} ${previewUnknownArgs(event.data.arguments)}`,
+        detail: `${event.data.name} ${preview}`,
         displayTitle: fallbackToolLabel(event.data.name, event.data.arguments),
         status: 'running',
         text: '',

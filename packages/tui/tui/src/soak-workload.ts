@@ -8,7 +8,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, ToolCallId, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   applyEvent, createScratch, foldResidentChars, initialState, MAX_FOLD_CHARS,
@@ -132,24 +132,29 @@ function advance(state: RunnerState, rounds: number): TuiSoakReport {
       content: [text(body)],
       source: { kind: 'user' },
     }, base + 2)
-    append(state, 'assistant/chunk', {
-      turn,
-      step: 1,
-      chunk: { type: 'reasoning-delta', index: 0, text: `thinking-${turn}-${'r'.repeat(128)}` },
+    const call = { type: 'tool-call' as const, id: ToolCallId(callId), name: 'bash', arguments: JSON.stringify({ command: `build-${turn}` }) }
+    const chunk = { type: 'reasoning-delta' as const, index: 0, text: `thinking-${turn}-${'r'.repeat(128)}` }
+    state.fold = applyEvent(state.fold, { type: 'assistant/chunk', seq: -1, time: base + 3, data: { chunk } }, state.scratch)
+    append(state, 'assistant/message', {
+      turn, step: 1,
+      stream: [{ type: 'chunk', time: base + 3, chunk }],
+      message: createAssistantMessage({
+        source: { provider: 'fixture', model: 'soak' },
+        content: [call],
+      }),
     }, base + 3)
     append(state, 'tool/call', {
       turn,
       step: 1,
       callId,
-      name: 'bash',
-      arguments: JSON.stringify({ command: `build-${turn}` }),
+      name: call.name,
+      arguments: call.arguments,
     }, base + 4)
     append(state, 'tool/result', {
       turn,
       step: 1,
       message: {
-        role: 'user',
-        content: [{ type: 'tool-result', toolCallId: callId, content: [text(`output-${turn}-${'o'.repeat(512)}`)] }],
+        role: 'tool', toolCallId: callId, content: [text(`output-${turn}-${'o'.repeat(512)}`)],
       },
     }, base + 5)
     append(state, 'todo/write', { todos: [
@@ -174,7 +179,8 @@ function advance(state: RunnerState, rounds: number): TuiSoakReport {
     append(state, 'assistant/message', {
       turn,
       step: 1,
-      message: { id: `a${turn}`, role: 'assistant', content: [text(`done-${turn}`)], source: { kind: 'model' } },
+      stream: [],
+      message: createAssistantMessage({ source: { provider: 'fixture', model: 'soak' }, content: [text(`done-${turn}`)] }),
     }, base + 8)
     append(state, 'step/end', { turn, step: 1 }, base + 9)
     append(state, 'turn/end', { turn, reason: { kind: 'completed' } }, base + 10)

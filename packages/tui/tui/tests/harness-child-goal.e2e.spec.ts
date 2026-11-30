@@ -77,13 +77,13 @@ describe('official child preset and Goal join', () => {
     const offChild = ctx.llm.registerAdapter(['child-test'], childAdapter)
     const offParent = ctx.llm.registerAdapter(['parent-test'], parentAdapter)
     const parent = await createTuiAgent(ctx, workspace)
-    parent.ref.current = { provider: 'parent-test', model: 'fixture' }
+    parent.agent.model.select({ provider: 'parent-test', model: 'fixture' })
     const activation = await ctx.subagents.startActivation({
       provider: 'spawn', label: 'independent child', delivery: 'caller', signal: new AbortController().signal,
-      request: { parent: parent.agent, agentPreset: 'minimal', prompt: [{ type: 'text', text: 'wait at gate' }],
-        agentOptions: { provider: 'child-test', model: 'fixture' } },
+      parent: parent.agent, agentPreset: 'minimal', prompt: [{ type: 'text', text: 'wait at gate' }],
+        agentOptions: { provider: 'child-test', model: 'fixture' },
     })
-    const join = vi.spyOn(ctx.subagents, 'waitForChildren')
+    const join = vi.spyOn(ctx.subagents, 'waitForTreeWork')
     try {
       await reached.promise
       const child = ctx.agents.get(activation.childId)!

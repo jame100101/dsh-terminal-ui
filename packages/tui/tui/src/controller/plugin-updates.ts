@@ -1,39 +1,20 @@
+import type { BundleInfo, ChangeResult, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import { redactDisplayText } from '../display-redaction'
 import type { PluginUpdateState } from '../harness/adapter'
 export type { PluginUpdateState } from '../harness/adapter'
-/** Structural subset of the official rc.2 PluginManager public API; no second runtime import. */
-export interface ManagedBundle {
-  name: string
-  version?: string
-  installed: boolean
-  enabled: boolean
-  availability: 'installation' | 'profile' | 'missing'
-  removable?: boolean
-  official?: boolean
-  readOnlyReason?: string
-  rows?: readonly { moduleName: string }[]
-}
-export interface BundleChangeResult {
-  changed: boolean
-  application: 'applied' | 'restart-required' | 'overridden' | 'failed' | 'cancelled'
-  stage: 'install' | 'enable' | 'remove'
-  target: string
-  restartReason?: string
-  version?: string
-  error?: { code: string; diagnostic?: string }
-}
-export interface BundleManager {
-  listBundles(): Promise<ManagedBundle[]>
-  removeBundle?(name: string): Promise<BundleChangeResult>
-  setBundleEnabled?(name: string, enabled: boolean): Promise<BundleChangeResult>
-  installBundle(spec: string, options: { enabled: boolean; saveExact: boolean }): Promise<BundleChangeResult>
-}
+export type ManagedBundle = Pick<BundleInfo, 'name' | 'version' | 'installed' | 'enabled' | 'availability' | 'removable' | 'official' | 'readOnlyReason' | 'update'>
+  & { rows: readonly Pick<BundleInfo['rows'][number], 'moduleName'>[] }
+export type BundleChangeResult = ChangeResult
+type BundleManager = Pick<PluginManager, 'installBundle' | 'updateBundle' | 'removeBundle' | 'setBundleEnabled'>
+  & { listBundles(): Promise<ManagedBundle[]> }
+
 const protectedName = (name: string) => name.startsWith('@deepseek-ai/') || name === '@jame100101/dsh-tui'
   || name === 'react' || name === 'ink' || name.includes('dsh-tui')
 const exactVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 export function bundleUpdateBlockedReason(bundle: ManagedBundle): string | undefined {
   if (!bundle.installed || bundle.availability !== 'profile') return 'profile-owned-bundle-required'
   if (bundle.official || bundle.readOnlyReason || protectedName(bundle.name)
-    || bundle.rows?.some(row => protectedName(row.moduleName))) return 'protected-runtime-bundle'
+    || bundle.rows.some(row => protectedName(row.moduleName))) return 'protected-runtime-bundle'
   return undefined
 }
 
@@ -50,7 +31,6 @@ export class PluginUpdateController {
   }
   async setEnabled(name: string, enabled: boolean): Promise<BundleChangeResult> {
     if (this.busy) throw new Error('plugin-operation-in-progress')
-    if (!this.manager.setBundleEnabled) throw new Error('bundle-selection-unavailable')
     this.busy = true
     try {
       const bundle = (await this.manager.listBundles()).find(item => item.name === name)
@@ -62,7 +42,6 @@ export class PluginUpdateController {
   }
   async remove(name: string): Promise<BundleChangeResult> {
     if (this.busy) throw new Error('plugin-operation-in-progress')
-    if (!this.manager.removeBundle) throw new Error('bundle-removal-unavailable')
     this.busy = true
     try {
       const bundle = (await this.manager.listBundles()).find(item => item.name === name)
@@ -84,36 +63,50 @@ export class PluginUpdateController {
     if (!exactVersion.test(version)) throw new Error('exact-plugin-version-required')
     this.busy = true
     try {
-      const found = (await this.manager.listBundles()).find(bundle => bundle.name === name)
-      if (installNew && (protectedName(name) || found?.installed || found?.availability === 'installation' || found?.official || found?.readOnlyReason)) throw new Error('new-third-party-bundle-required')
-      if (!installNew && !found) throw new Error('unknown-plugin-bundle')
-      // New bundles are installed inactive; activation is a separate user decision.
-      const before: ManagedBundle = found ?? { name, installed: false, enabled: false, availability: 'missing' }
-      const blocked = installNew ? undefined : bundleUpdateBlockedReason(before)
-      if (blocked) throw new Error(blocked)
+      const before = (await this.manager.listBundles()).find(bundle => bundle.name === name)
+      if (installNew) {
+        if (protectedName(name) || before?.installed || before?.availability === 'installation' || before?.official || before?.readOnlyReason) throw new Error('new-third-party-bundle-required')
+      } else {
+        if (!before) throw new Error('unknown-plugin-bundle')
+        const blocked = bundleUpdateBlockedReason(before)
+        if (blocked) throw new Error(blocked)
+        if (before.update !== 'registry') throw new Error('registry-update-unavailable')
+      }
       const prior = this.states.get(name)
       const base: PluginUpdateState = {
         name, requestedVersion: version, phase: 'installing', rollback: 'not-needed',
-        ...(before.version ? { installedVersion: before.version, rollbackSpec: `${name}@${before.version}` } : {}),
-        ...(before.enabled && prior?.loadedVersion ? { loadedVersion: prior.loadedVersion } : {}),
+        ...(before?.version ? { installedVersion: before.version, rollbackSpec: `${name}@${before.version}` } : {}),
+        ...(before?.enabled && prior?.loadedVersion ? { loadedVersion: prior.loadedVersion } : {}),
       }
       this.publish(base)
+      let restoreFailure: string | undefined
       let result: BundleChangeResult
       try {
-        // Preserve selection; never grant build-script or compatibility exemptions here.
-        result = await this.manager.installBundle(`${name}@${version}`, { enabled: installNew ? false : before.enabled, saveExact: true })
+        if (installNew) {
+          result = await this.manager.installBundle(`${name}@${version}`, { enabled: false, saveExact: true })
+        } else {
+          const update = await this.manager.updateBundle(name, version)
+          result = update.result
+          if (update.restore?.error) {
+            restoreFailure = `Restore failed: ${update.restore.error.code}`
+          }
+        }
       } catch (error) {
         const { installedVersion: _beforeVersion, ...unknownBase } = base
         void _beforeVersion
         let observed: ManagedBundle | undefined
-        try { observed = (await this.manager.listBundles()).find(bundle => bundle.name === name) } catch { /* A thrown operation establishes no disk outcome. */ }
+        let detail = String(error)
+        try { observed = (await this.manager.listBundles()).find(bundle => bundle.name === name) }
+        catch (readError) { detail += `; reading installed bundles failed: ${String(readError)}` }
         return this.publish({ ...unknownBase, phase: 'failed',
           ...(observed?.version ? { installedVersion: observed.version } : {}),
-          rollback: !observed?.version ? 'unknown' : observed.version === before.version ? 'not-needed' : before.version ? 'available' : 'unknown',
-          error: String(error) })
+          rollback: !observed?.version ? 'unknown' : observed.version === before?.version ? 'not-needed' : before?.version ? 'available' : 'unknown',
+          error: redactDisplayText(detail) })
       }
       let after: ManagedBundle | undefined
-      try { after = (await this.manager.listBundles()).find(bundle => bundle.name === name) } catch { /* Keep disk state unknown. */ }
+      let inventoryFailure: string | undefined
+      try { after = (await this.manager.listBundles()).find(bundle => bundle.name === name) }
+      catch (error) { inventoryFailure = `Reading installed bundles failed: ${String(error)}` }
       const { installedVersion: _oldInstalled, ...observed } = base
       void _oldInstalled
       const phase = result.application === 'restart-required' ? 'pending-restart' : result.application
@@ -121,11 +114,11 @@ export class PluginUpdateController {
         ...observed, phase,
         ...(after?.version ? { installedVersion: after.version } : {}),
         ...(result.restartReason ? { restartReason: result.restartReason } : {}),
-        ...(result.error ? { error: result.error.code + (result.error.diagnostic ? `: ${result.error.diagnostic}` : '') } : {}),
-        rollback: !after?.version ? 'unknown' : after.version === before.version ? 'not-needed' : before.version ? 'available' : 'unknown',
+        ...(result.error || restoreFailure || inventoryFailure ? { error: redactDisplayText([result.error?.code, result.error?.diagnostic, restoreFailure, inventoryFailure].filter(Boolean).join(': ')) } : {}),
+        rollback: !after?.version ? 'unknown' : after.version === before?.version ? 'not-needed' : before?.version ? 'available' : 'unknown',
       }
       // Only an explicit successful application for a selected bundle establishes loaded version.
-      if (result.application === 'applied' && !installNew && before.enabled && result.version) state.loadedVersion = result.version
+      if (result.application === 'applied' && !installNew && before?.enabled && result.version) state.loadedVersion = result.version
       return this.publish(state)
     } finally { this.busy = false }
   }

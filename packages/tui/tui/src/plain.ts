@@ -428,12 +428,10 @@ export function renderAssistantResultPlain(nodes: readonly TuiNode[]): string {
  */
 export function welcomeText(locale: 'zh' | 'en' = 'zh'): string {
   return locale === 'en'
-    ? 'dsh-tui v0.0.13 — type a task to begin; / lists commands, /help shows help, /quit exits.'
-    : 'dsh-tui v0.0.13 — 输入任务开始工作；/ 查看命令，/help 帮助，/quit 退出。'
+    ? 'dsh-tui — type a task to begin; / lists commands, /help shows help, /quit exits.'
+    : 'dsh-tui — 输入任务开始工作；/ 查看命令，/help 帮助，/quit 退出。'
 }
 
-/** The zh welcome text retained for the default linear fallback. */
-export const WELCOME = welcomeText('zh')
 
 /** One `┃ text ┃` row padded to the panel's inner width. */
 function panelLine(text: string, innerWidth: number): string {
@@ -476,7 +474,7 @@ function wrapCells(text: string, width: number): string[] {
 export function welcomeBlock(width: number, model: string, cwd: string, sessionId: string, locale: 'zh' | 'en' = 'zh'): string[] {
   const panelWidth = Math.max(20, Math.min(Math.max(20, width), 112))
   const innerWidth = panelWidth - 2
-  const fullLabel = ' dsh-tui v0.0.13 · DeepSeek Harness '
+  const fullLabel = ' dsh-tui · DeepSeek Harness '
   const leftRule = 3
   // The label must fit between the rules or the top border overflows its
   // panel (the deformation seen when the window shrinks).
@@ -642,6 +640,3 @@ export function helpText(locale: 'zh' | 'en' = 'zh'): string {
       '@ 补全工作区文件和其他会话的耐久引用；/ 同时列出可由用户调用的技能',
     ].join('\n')
 }
-
-/** The zh help text (linear fallback default). */
-export const HELP = helpText('zh')

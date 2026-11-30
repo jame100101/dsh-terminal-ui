@@ -13,8 +13,8 @@ parser.add_argument('--font', default='/System/Library/Fonts/Menlo.ttc')
 args = parser.parse_args()
 manifest_path = args.directory / 'manifest.json'
 manifest = json.loads(manifest_path.read_text())
-assert manifest['status'] == 'PASS' and manifest['host'] == '0.2.1-rc.2'
-scale, cw, ch, margin, top = 2, 10, 22, 16, 72
+assert manifest['status'] == 'PASS' and manifest['host'] == '0.2.3-alpha.3'
+scale, cw, ch, margin, top = 2, 10, 22, 16, 36
 font = ImageFont.truetype(args.font, 16 * scale)
 italic_font = ImageFont.truetype(args.font, 16 * scale, index=2) if args.font.endswith('Menlo.ttc') else font
 caption = ImageFont.truetype(args.font, 11 * scale)
@@ -25,9 +25,7 @@ for entry in manifest['captures']:
     data = json.loads((args.directory / (entry['name'] + '.json')).read_text())
     image = Image.new('RGB', ((data['cols'] * cw + margin * 2) * scale, (data['rows'] * ch + top + margin) * scale), '#161616')
     draw = ImageDraw.Draw(image)
-    draw.text((margin * scale, 12 * scale), f"DSH-TUI | Harness rc.2 | {entry['name']}", font=caption, fill='#ddd')
-    draw.text((margin * scale, 32 * scale), 'Actual isolated PTY capture - cell replay image', font=caption, fill='#aaa')
-    draw.text((margin * scale, 49 * scale), 'Not a native macOS Terminal screenshot', font=caption, fill='#aaa')
+    draw.text((margin * scale, 12 * scale), f"DSH-TUI | Harness 0.2.3-alpha.3 | {entry['name']}", font=caption, fill='#ddd')
     for cell in data['cells']:
         x, y = (margin + cell['x'] * cw) * scale, (top + cell['y'] * ch) * scale
         draw.rectangle((x, y, x + cell['width'] * cw * scale - 1, y + ch * scale - 1), fill=cell['bg'])

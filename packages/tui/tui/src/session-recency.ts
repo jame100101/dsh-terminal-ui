@@ -10,10 +10,15 @@
  */
 
 import { readFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
-import { normalizeCwd } from './startup'
+
+export function normalizeCwd(path: string): string {
+  let normalized = resolve(path)
+  if (normalized.length > 1 && normalized.endsWith(sep)) normalized = normalized.slice(0, -1)
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
 
 /** Current on-disk format of the disposable TUI navigation sidecar. */
 const FORMAT_VERSION = 1

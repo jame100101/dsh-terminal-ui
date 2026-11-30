@@ -75,7 +75,7 @@ describe('official busy inbox queue and steering', () => {
       const adapter = new MockAdapter([toolResponse('busy-gate'), textResponse('first answer'), textResponse('queued answer')])
       const off = ctx.llm.registerAdapter(['inbox-test'], adapter)
       const created = await createTuiAgent(ctx, workspace)
-      created.ref.current = { provider: 'inbox-test', model: 'fixture-model' }
+      created.agent.model.select({ provider: 'inbox-test', model: 'fixture-model' })
       const first = prompt('initial request')
       const appended = prompt(`busy ${mode} addition`)
       try {

@@ -170,6 +170,7 @@ export interface SettingsNamespaceRow {
 
 /** Everything the /settings five pages render, loaded by the plugin. */
 export interface SettingsData {
+  managedMcp?: readonly { name: string; state: string }[]
   mcp?: readonly { id: string; server: string; transport: string; tools: readonly string[]; toolCount: number }[]
   general: GeneralSettings
   models: {
@@ -181,7 +182,7 @@ export interface SettingsData {
   bundles?: readonly ManagedBundle[]
   pluginUpdates?: readonly PluginUpdateState[]
   /** Observed runtime capability, not a claim that a worker currently exists. */
-  ptc?: { available: boolean; executionMode?: 'per-call' | 'persistent-in-memory' }
+  ptc?: { available: boolean; executionMode?: 'per-call' | 'persistent-in-memory' | 'vm-script'; scriptPersistence?: boolean }
   /** Per-namespace editable top-level fields (plugin config editors). */
   configs: Readonly<Record<string, readonly PluginConfigField[]>>
   inventory: {

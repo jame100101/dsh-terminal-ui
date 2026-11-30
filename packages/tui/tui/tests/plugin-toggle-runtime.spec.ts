@@ -1,13 +1,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { FiberState, Context } from '@deepseek-ai/cordis'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import { boot, loadOverlayPatches, reconcileProfilePatches } from '@deepseek-ai/dsh-app-boot'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { LoaderEntryView } from '../src/patch-toggle'
-import { toggleProfilePlugin } from '../src/plugin-toggle-runtime'
+import { toggleProfilePlugin, type PluginToggleOptions } from '../src/plugin-toggle-runtime'
 
 interface MutableLoaderEntry extends LoaderEntryView {
   fiber?: {
@@ -15,11 +15,6 @@ interface MutableLoaderEntry extends LoaderEntryView {
     inject: Record<string, unknown>
     store?: Record<string, unknown>
   }
-}
-
-interface FakeLoaderContext {
-  ctx: Context
-  emit(event: string, ...args: unknown[]): void
 }
 
 const temporaryDirectories: string[] = []
@@ -45,23 +40,17 @@ function entry(id: string, disabled: boolean, fiber = !disabled): MutableLoaderE
   }
 }
 
-function fakeContext(entries: MutableLoaderEntry[]): FakeLoaderContext {
-  const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
-  const ctx = {
-    loader: { entries: () => entries.values() },
-    on: (event: string, listener: (...args: unknown[]) => void) => {
-      const bucket = listeners.get(event) ?? new Set()
-      bucket.add(listener)
-      listeners.set(event, bucket)
-      return () => { bucket.delete(listener) }
-    },
-  } as unknown as Context
-  return {
-    ctx,
-    emit: (event, ...args) => {
-      for (const listener of listeners.get(event) ?? []) listener(...args)
-    },
-  }
+function fakeContext(entries: MutableLoaderEntry[]) {
+  const events = new Context()
+  const ctx: PluginToggleOptions['ctx'] = { loader: { entries: () => entries.values() }, on: events.on.bind(events) }
+  return { ctx, events }
+}
+
+async function rejectCandidate(target: MutableLoaderEntry, events: Context) {
+  const fiber = events.plugin(() => { throw new Error('candidate rejected') })
+  await expect(fiber.await()).rejects.toThrow('candidate rejected')
+  target.fiber = fiber
+  events.emit('internal/status', fiber, FiberState.LOADING)
 }
 
 async function waitForFile(filename: string, text: string): Promise<void> {
@@ -132,7 +121,7 @@ describe('toggleProfilePlugin', () => {
     await waitForFile(filename, 'disabled: true')
     target.disabled = true
     target.fiber = undefined
-    runtime.emit('internal/status')
+    runtime.events.emit('app-boot/config-reload')
     await expect(result).resolves.toEqual({ ok: true, enabled: false })
   })
 
@@ -151,7 +140,7 @@ describe('toggleProfilePlugin', () => {
     await waitForFile(filename, 'disabled: false')
     target.disabled = false
     target.fiber = { state: FiberState.ACTIVE, inject: {}, store: {} }
-    runtime.emit('internal/status')
+    runtime.events.emit('app-boot/config-reload')
     await expect(result).resolves.toEqual({ ok: true, enabled: true })
   })
 
@@ -235,7 +224,7 @@ describe('toggleProfilePlugin', () => {
       settleTimeoutMs: 1_000,
     })
     await waitForFile(filename, 'disabled: true')
-    runtime.emit('internal/dispatch', 'parallel', 'hmr/config-update-failed', [filename, new Error('candidate rejected')])
+    await rejectCandidate(target, runtime.events)
     await expect(result).resolves.toMatchObject({
       ok: false,
       code: 'apply-failed',
@@ -260,7 +249,7 @@ describe('toggleProfilePlugin', () => {
     await waitForFile(filename, 'disabled: true')
     const concurrent = '- id: storage\n  disabled: true\n# concurrent editor\n'
     await writeFile(filename, concurrent, 'utf8')
-    runtime.emit('internal/dispatch', 'parallel', 'hmr/config-update-failed', [filename, new Error('candidate rejected')])
+    await rejectCandidate(target, runtime.events)
     await expect(result).resolves.toMatchObject({
       ok: false,
       code: 'apply-failed',

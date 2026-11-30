@@ -11,7 +11,7 @@ import { COMPATIBLE_DSH_VERSIONS, isCompatibleDshVersion, readDshVersionFromBin,
 
 const root = join(import.meta.dirname, '..', '..', '..')
 
-function writeDshPackage(packageRoot: string, version = '0.2.1-rc.2', binName = 'bin.js') {
+function writeDshPackage(packageRoot: string, version = '0.2.3-alpha.3', binName = 'bin.js') {
   mkdirSync(join(packageRoot, 'lib'), { recursive: true })
   writeFileSync(join(packageRoot, 'package.json'), `${JSON.stringify({ name: '@deepseek-ai/dsh', version })}\n`)
   writeFileSync(join(packageRoot, 'lib', binName), '#!/usr/bin/env node\n')
@@ -65,7 +65,8 @@ describe('assemblePlugin', () => {
       repository?: { type?: string; url?: string; directory?: string }
       homepage?: string
       bugs?: { url?: string }
-      engines?: { node?: string }
+      publishConfig: { access: string; tag: string }
+      engines: { node: string; dsh: string }
       dsh?: { bundle?: { patch?: string[] } }
       dependencies?: Record<string, string>
       bundledDependencies?: string[]
@@ -73,7 +74,8 @@ describe('assemblePlugin', () => {
     }
     expect(manifest.name).toBe('@jame100101/dsh-tui')
     expect(manifest.version).toBe(JSON.parse(readFileSync(join(root, 'apps/tui-cli/package.json'), 'utf8')).version)
-    expect(manifest.version).toBe('1.0.0')
+    expect(manifest.version).toBe('0.4.0-alpha.1')
+    expect(manifest.publishConfig).toEqual({ access: 'public', tag: 'alpha' })
     expect(manifest.private).not.toBe(true)
     expect(manifest.repository).toEqual({
       type: 'git',
@@ -82,12 +84,13 @@ describe('assemblePlugin', () => {
     })
     expect(manifest.homepage).toBe('https://github.com/jame100101/dsh-terminal-ui#readme')
     expect(manifest.bugs).toEqual({ url: 'https://github.com/jame100101/dsh-terminal-ui/issues' })
-    expect(manifest.engines?.node).toBe('^22.19.0 || >=24.0.0')
+    expect(manifest.engines.node).toBe('^24.22.3 || >=26.13.1')
+    expect(manifest.engines.dsh).toBe('0.2.3-alpha.3')
     expect(manifest.dsh?.bundle?.patch).toEqual(['./cordis.patch.yml', ...['standard', 'ptc', 'minimal', 'cordis'].map(id => `./presets/${id}.patch.yml`)])
     expect(manifest.dependencies?.ink).toBe('7.1.1')
     expect(manifest.dependencies?.['react-reconciler']).toBe('^0.33.0')
     expect(manifest.bundledDependencies).toEqual(['ink'])
-    expect(manifest.peerDependencies?.['@deepseek-ai/dsh-agent']).toBe('0.2.1-rc.2')
+    expect(manifest.peerDependencies?.['@deepseek-ai/dsh-agent']).toBe('0.2.3-alpha.3')
     expect(existsSync(join(destination, 'lib/index.js'))).toBe(true)
     expect(existsSync(join(destination, 'lib/types'))).toBe(false)
     expect(existsSync(join(destination, 'lib/tsconfig.tsbuildinfo'))).toBe(false)
@@ -133,15 +136,15 @@ describe('assemblePlugin', () => {
 
 describe('plugin-mode launcher compatibility', () => {
   it('accepts only the documented dsh RC line', () => {
-    expect(COMPATIBLE_DSH_VERSIONS).toEqual(['0.2.1-rc.2'])
-    expect(isCompatibleDshVersion('0.2.1-rc.2')).toBe(true)
+    expect(COMPATIBLE_DSH_VERSIONS).toEqual(['0.2.3-alpha.3'])
+    expect(isCompatibleDshVersion('0.2.3-alpha.3')).toBe(true)
     expect(isCompatibleDshVersion('0.1.0')).toBe(false)
     expect(isCompatibleDshVersion('0.2.0')).toBe(false)
   })
 
   it('reads the workspace dsh version from its JS bin', () => {
     const version = readDshVersionFromBin(join(createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json'), '..', 'lib/bin.js'))
-    expect(version).toBe('0.2.1-rc.2')
+    expect(version).toBe('0.2.3-alpha.3')
   })
 
   it('honors DSH_BIN and rejects an incompatible bin', () => {
@@ -155,7 +158,7 @@ describe('plugin-mode launcher compatibility', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'dsh-path-js-'))
     try {
       const compatible = join(fixture, 'compatible')
-      const compatibleJs = writeDshPackage(compatible, '0.2.1-rc.2', 'dsh.js')
+      const compatibleJs = writeDshPackage(compatible, '0.2.3-alpha.3', 'dsh.js')
       expect(resolveOfficialDshBin({ PATH: join(compatible, 'lib') })).toBe(realpathSync(compatibleJs))
 
       const incompatible = join(fixture, 'incompatible')

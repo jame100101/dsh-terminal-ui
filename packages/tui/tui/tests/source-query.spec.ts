@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionFormatEventCollector } from '@deepseek-ai/dsh-session-format'
+import { createSessionFormatV3ToV4 } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { SourceInspectionCache, readSessionSource, readToolSource, pageToolSource, exportToolSource } from '../src/source-query'
 import { applyEvent, createScratch, initialState } from '../src/fold'
 const identity = { sessionId: SessionId('fork'), callId: 'a' }
@@ -49,9 +51,20 @@ it('supports PTC sub-call metadata without confusing its root call', async () =>
   expect(document.text).toContain('nested')
   expect(present.mock.calls[0]?.[2].meta).toEqual({ lines: [1] })
 })
-it('supports legacy persisted tool results and cold recovery', async () => {
-  const legacy = event('tool/result', { message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'a', content: [{ type: 'text', text: 'legacy full output' }] }] } }, 2)
-  const document = await readToolSource(fixture([call(), legacy]), identity)
+it('recovers a persisted V3 tool result after the host migrates its message', async () => {
+  const sourceHeader = { version: 3, id: 'fork', createdAt: 1, isSeeded: false, delegationDepth: 0 }
+  const migration = createSessionFormatV3ToV4([])
+  const stage = migration.createStage({
+    sourceHeader, targetHeader: migration.migrateHeader(sourceHeader), sourceInheritedEventCount: 0, sourceKind: 'decoded',
+  })
+  const output = new SessionFormatEventCollector()
+  stage.transformEvent({ seq: 0, time: 1, type: 'tool/call', data: { turn: 1, step: 1, callId: 'a', name: 'edit', arguments: '{}' } }, output)
+  stage.transformEvent({ seq: 1, time: 2, type: 'tool/result', data: { turn: 1, step: 1, message: {
+    id: 'result-a', role: 'user', source: { kind: 'tool', callId: 'a' },
+    content: [{ type: 'tool-result', toolCallId: 'a', content: [{ type: 'text', text: 'legacy full output' }] }],
+  } } }, output)
+  expect(stage.finish(output)).toBe(0)
+  const document = await readToolSource(fixture(output.values.map(row => event(row.type, row.data, row.seq))), identity)
   expect(document).toMatchObject({ source: 'prepared', status: 'complete' })
   expect(document.text).toContain('legacy full output')
 })

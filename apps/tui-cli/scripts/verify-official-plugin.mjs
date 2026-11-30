@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 const require = createRequire(import.meta.url)
 const pty = require('node-pty')
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const DSH_VERSION = '0.2.1-rc.2'
+const DSH_VERSION = '0.2.3-alpha.3'
 const PLUGIN_NAME = '@jame100101/dsh-tui'
 const BUNDLES = ['@deepseek-ai/dsh-base', PLUGIN_NAME]
 
@@ -230,7 +230,7 @@ async function main() {
   assert(pluginManifest.version === readJson(join(root, 'apps/tui-cli/package.json')).version, `installed plugin ${String(pluginManifest.version)}`)
   assert(pluginManifest.private !== true, 'staged plugin is private')
   assert(pluginManifest.repository?.url === 'git+https://github.com/jame100101/dsh-terminal-ui.git', 'repository metadata differs')
-  assert(pluginManifest.engines?.node === '^22.19.0 || >=24.0.0', 'Node engine range differs')
+  assert(pluginManifest.engines?.node === '^24.22.3 || >=26.13.1', 'Node engine range differs')
   assert(existsSync(join(installedPlugin, 'README.md')), 'README.md is absent')
   assert(existsSync(join(installedPlugin, 'README.zh.md')), 'README.zh.md is absent')
   assertPortableManifest(pluginManifest)
@@ -296,7 +296,7 @@ async function main() {
   })
   assert(missingProfile.status === 1, `missing profile exited ${String(missingProfile.status)}`)
   assert(missingProfile.stderr.includes(`the tui profile does not have ${PLUGIN_NAME} installed`), 'missing profile diagnostic differs')
-  assert(missingProfile.stderr.includes(`dsh plugin --profile tui add ${PLUGIN_NAME}`), 'missing profile install command is absent')
+  assert(missingProfile.stderr.includes(`dsh plugin --profile tui add ${PLUGIN_NAME}@${pluginManifest.version}`), 'missing profile install command is absent')
 
   console.log(JSON.stringify({
     status: 'PASS',

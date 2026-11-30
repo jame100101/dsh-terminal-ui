@@ -7,7 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { AgentHandle, ModelSelection, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { AgentHandle, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-llm'
@@ -38,8 +38,6 @@ export interface PreparedTuiResume {
   handle: AgentHandle
   /** Route reconstructed from the target durable request history. */
   selection: ModelSelection
-  /** Mutable request-routing state installed in the resumed Agent scope. */
-  ref: ModelSelectionRef
   /** Reasoning metadata resolved from the same route. */
   reasoning: TuiReasoningState
   /** Authoritative events from the published resumed Session. */
@@ -116,7 +114,6 @@ export async function prepareTuiResume(
 ): Promise<PreparedTuiResume> {
   throwIfAborted(signal)
   const selection = selectionFromRequestHistory(snapshot.events, fallback)
-  const ref: ModelSelectionRef = { current: selection, assembled: undefined }
   const recorded = recordedPreset(snapshot.header, snapshot.events)
   const missingPresetMetadata = recorded === undefined
   const preset = await resolveTuiPreset(ctx, recorded)
@@ -137,7 +134,7 @@ export async function prepareTuiResume(
         ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
       },
       setup: async (agentCtx) => {
-        installModelSelection(agentCtx, ref)
+        installModelSelection(agentCtx)
         if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)
       },
     })
@@ -147,7 +144,7 @@ export async function prepareTuiResume(
       // silently recompose this migrated Session under a different preset.
       handle.agent.session.append('agent-preset/selected', { agentPreset: preset.id })
     }
-    return { handle, selection, ref, reasoning, events: handle.agent.session.snapshotEvents() }
+    return { handle, selection, reasoning, events: handle.agent.session.snapshotEvents() }
   } catch (error) {
     if (handle !== undefined) {
       try {

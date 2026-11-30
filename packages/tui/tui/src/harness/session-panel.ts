@@ -34,6 +34,7 @@ export class SessionTitleCache {
 type TitleCacheOptions = {
   cache: SessionTitleCache
   persistence: TitlePersistence | undefined
+  reportError(operation: string, error: unknown): void
   isLive(id: SessionId): boolean
 }
 
@@ -47,14 +48,9 @@ export async function loadSessionRows(query: SessionPanelQuery | undefined, live
   try {
     const records = await query.listSessions(signal)
     const newest = records.slice(0, 50)
-    // Titles fold once for every requested session. The live rows are usually
-    // already among `newest`, and the corpus filter below drops live ids from
-    // `newest` afterwards — so titles must be keyed BY SESSION ID, never read
-    // by position: index-aligned lookups shifted by one for every corpus row
-    // after a live record (the first-open bug where Enter resumed the NEXT
-    // session below the selected one).
+    // Live sessions can fall outside the newest persisted page.
     const liveIds = liveRows.map(row => SessionId(row.id))
-    // rc.2 revisions explicitly permit derived caches on the same backend/id.
+    // Persistence revisions explicitly permit derived caches on the same backend/id.
     // Missing metadata and live sessions always use a fresh official title fold.
     const ids = [...new Set([...newest.map(record => record.header.id), ...liveIds])]
     const liveSet = new Set([...liveIds, ...records.filter(record => record.live).map(record => record.header.id)])
@@ -69,9 +65,12 @@ export async function loadSessionRows(query: SessionPanelQuery | undefined, live
         const metadata = await persistence.list(signal === undefined ? undefined : { signal })
         signal?.throwIfAborted()
         for (const item of metadata) {
-          if (wanted.has(item.header.id) && typeof item.revision === 'string' && item.revision.length > 0) revisions.set(item.header.id, item.revision)
+          if (wanted.has(item.header.id) && item.revision !== undefined && item.revision.length > 0) revisions.set(item.header.id, item.revision)
         }
-      } catch { signal?.throwIfAborted() }
+      } catch (error) {
+        signal?.throwIfAborted()
+        titleCache?.reportError('read session revisions', error)
+      }
     }
     const titles = new Map<string, string>()
     const missing: SessionId[] = []
@@ -117,8 +116,9 @@ export async function loadSessionRows(query: SessionPanelQuery | undefined, live
         }
       })
     return [...live, ...corpus]
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted()
+    titleCache?.reportError('list sessions', error)
     return [...liveRows]
   }
 }

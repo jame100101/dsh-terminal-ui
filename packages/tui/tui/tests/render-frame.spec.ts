@@ -1,3 +1,4 @@
+import { renderHost } from './fixtures/render-host'
 import { parseKeybindings } from '../src/keybindings'
 import { WHALE_ART } from '../src/welcome-banner'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
@@ -318,38 +319,7 @@ async function mount(nodes: readonly TuiNode[] = [], hostOverrides: Partial<TuiH
     occupancy: null,
     resumeProgress: null,
   })
-  const host: TuiHost = {
-    submit: () => {},
-    cancel: () => {},
-    exit: () => {},
-    newSession: () => {},
-    selectModel: () => {},
-    setEffort: () => {},
-    cycleSandbox: () => 'read-only',
-    cancelResume: () => {},
-    approve: () => {},
-    answerQuestion: () => {},
-    updateSetting: () => Promise.resolve(),
-    setCredential: () => Promise.resolve(),
-    unsetCredential: () => Promise.resolve(),
-    refreshPanels: () => {},
-    refreshSettings: () => {},
-    togglePlugin: () => Promise.resolve({ ok: true, enabled: true }),
-    killJob: () => {},
-    rateMessage: () => Promise.resolve(null),
-    resumeSession: () => Promise.resolve(null),
-    switchPreset: () => Promise.resolve(null),
-    updatePluginConfig: () => Promise.resolve(null),
-    renameSession: () => Promise.resolve(null),
-    changeWorkspace: () => Promise.resolve(null),
-    attachFile: () => Promise.resolve({ error: null, chip: '[Image #1]' }),
-    attachFiles: () => Promise.resolve({ error: null, chips: ['[Image #1]'] }),
-    listSessionReferences: () => Promise.resolve([]),
-    attachClipboardImage: () => Promise.resolve({ error: null, chip: '[Image #1]' }),
-    syncImageChips: (_previous, next) => next,
-    forkSession: () => Promise.resolve(null),
-    ...hostOverrides,
-  }
+  const host = renderHost(hostOverrides)
   const stdin = fakeStdin()
   const instance = render(
     createElement(App, { store, host }),
@@ -3096,7 +3066,7 @@ describe('Ink 7 full-screen render', () => {
     try {
       const snapshot = store.getSnapshot()
       store.set({ ...snapshot, version: snapshot.version + 1, settings: { ...snapshot.settings!, bundles: [
-        { name: 'example-plugin', version: '1.0.0', installed: true, enabled: true, availability: 'profile' },
+        { name: 'example-plugin', version: '1.0.0', installed: true, enabled: true, availability: 'profile', official: false, removable: false, rows: [], update: 'registry' },
       ] } })
       await type('/settings plugins')
       await type('\r')
@@ -3126,7 +3096,7 @@ describe('Ink 7 full-screen render', () => {
     try {
       const snapshot = store.getSnapshot()
       store.set({ ...snapshot, version: snapshot.version + 1, settings: { ...snapshot.settings!, bundles: [
-        { name: 'example-plugin', version: '1.0.0', installed: true, enabled: true, availability: 'profile' },
+        { name: 'example-plugin', version: '1.0.0', installed: true, enabled: true, availability: 'profile', official: false, removable: false, rows: [], update: 'registry' },
       ] } })
       await type('/settings plugins')
       await type('\r')
@@ -3965,7 +3935,11 @@ it('requires explicit confirmation before removing a profile bundle', async () =
   const app=await mount([], {removeBundle})
   try {
     const snapshot=app.store.getSnapshot()
-    app.store.set({...snapshot,version:snapshot.version+1,settings:{...snapshot.settings!,general:{...snapshot.settings!.general,appearance:'claude-terminal-dark',locale:'en'},bundles:[{name:'fixture-bundle',version:'1.0.0',installed:true,enabled:false,availability:'profile',removable:true}]}})
+    app.store.set({ ...snapshot, version: snapshot.version + 1, settings: {
+      ...snapshot.settings!, general: { ...snapshot.settings!.general, appearance: 'claude-terminal-dark', locale: 'en' },
+      bundles: [{ name: 'fixture-bundle', version: '1.0.0', installed: true, enabled: false,
+        availability: 'profile', removable: true, official: false, rows: [], update: 'registry' }],
+    } })
     await app.type('/settings plugins');await app.type('\r');await app.type('Remove bundle');await app.type('\r')
     expect(removeBundle).not.toHaveBeenCalled()
     expect(app.capture.screenLines().join('\n')).toContain('whole profile')

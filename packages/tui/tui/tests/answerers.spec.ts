@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import { mountAnswerers, settleApproval, settleQuestion } from '../src/harness/answerers'
@@ -9,10 +9,8 @@ import type { TuiSnapshot } from '../src/store'
 
 describe('mounted approval adapter request lifecycle', () => {
   it('ignores late abort and stale decisions while the next real handler request waits', async () => {
-    let request: (req: ApprovalRequest, next: () => Promise<'rejected'>) => Promise<unknown> = async () => undefined
-    // Only the event registration seam is mocked; execute the production handler and store writes.
-    const ctx = { get: (key: string) => key === 'approval' ? {} : undefined,
-      on: (_name: string, handler: typeof request) => { request = handler } } as unknown as Context
+    const ctx = new Context()
+    const request = (req: ApprovalRequest, next: () => Promise<'rejected'>) => ctx.waterfall('approval/request', req, next)
     const agent = { id: 'session-a' } as Agent
     const surface: AnswererSurface = { agent, version: 0, pendingApproval: null, pendingQuestion: null, approvalResolve: null, questionResolve: null }
     const store = createTuiStore({ pendingApproval: null, version: 0 } as TuiSnapshot)
@@ -40,9 +38,8 @@ describe('mounted approval adapter request lifecycle', () => {
 describe('mounted question adapter cancellation', () => {
   it('settles an aborted host wait and removes listeners after a valid answer', async () => {
     type Request = import('@deepseek-ai/dsh-user-questions').AskUserQuestionRequest
-    let request: (req: Request, next: () => Promise<unknown>) => Promise<unknown> = async () => undefined
-    const ctx = { get: (key: string) => key === 'userQuestions' ? {} : undefined,
-      on: (_name: string, handler: typeof request) => { request = handler } } as unknown as Context
+    const ctx = new Context()
+    const request = (req: Request, next: () => Promise<undefined>) => ctx.waterfall('user-questions/request', req, next)
     const agent = { id: 'session-a' } as Agent
     const surface: AnswererSurface = { agent, version: 0, pendingApproval: null, pendingQuestion: null, approvalResolve: null, questionResolve: null }
     const store = createTuiStore({ pendingQuestion: null, version: 0 } as TuiSnapshot)
@@ -68,9 +65,8 @@ describe('mounted question adapter cancellation', () => {
 })
 
 it('holds a resident approval on its own surface and never updates or approves the foreground', async () => {
-  let request: (req: ApprovalRequest, next: () => Promise<'rejected'>) => Promise<unknown> = async () => undefined
-  const ctx = { get: (key: string) => key === 'approval' ? {} : undefined,
-    on: (_name: string, handler: typeof request) => { request = handler } } as unknown as Context
+  const ctx = new Context()
+  const request = (req: ApprovalRequest, next: () => Promise<'rejected'>) => ctx.waterfall('approval/request', req, next)
   const surface = (id: string): AnswererSurface => ({ agent: { id } as Agent, version: 0, pendingApproval: null, pendingQuestion: null, approvalResolve: null, questionResolve: null })
   const foreground = surface('foreground'), resident = surface('resident')
   const store = createTuiStore({ pendingApproval: null, version: 0 } as TuiSnapshot)

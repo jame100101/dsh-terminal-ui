@@ -11,14 +11,14 @@
  * @module @deepseek-ai/dsh-tui/src/startup
  */
 
-import { resolve, sep } from 'node:path'
-import { foldRequestHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, TurnEndReason } from '@deepseek-ai/dsh-session'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { modelSelectionProjectionDefinition, type ModelSelectionProjectionState } from '@deepseek-ai/dsh-agent'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { sessionTitlesById } from './settings-data'
 import type { TitleObservationResult } from './settings-data'
-import type { SessionRecencyRecord } from './session-recency'
+import { normalizeCwd, sessionRecencyKey, type SessionRecencyRecord } from './session-recency'
 
 /** Exit code for a completed run. */
 export const EXIT_OK = 0
@@ -31,8 +31,7 @@ export const EXIT_INTERRUPT = 130
 
 /**
  * Reconstruct the model route that applies to one persisted log prefix.
- * Request headers are the canonical durable snapshots; when a legacy or empty
- * prefix has none, the caller-provided deployment default remains authoritative.
+ * Pending choices take precedence over the last model request in the same prefix.
  * @param events - session events in log order, optionally a fork seed prefix.
  * @param fallback - deployment selection used when no request header exists.
  * @returns a detached selection for the target log.
@@ -41,16 +40,10 @@ export function selectionFromRequestHistory(
   events: readonly SessionEvent[],
   fallback: ModelSelection,
 ): ModelSelection {
-  const header = foldRequestHeader(events)
-  if (header === undefined) return { ...fallback }
-  const config = header.config
-  return {
-    provider: config.provider,
-    model: config.model,
-    ...(config.reasoningEffort === undefined || header.adapterDefaults?.reasoningEffort === true
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(String(config.reasoningEffort)) }),
-  }
+  const state = events.reduce<ModelSelectionProjectionState>(
+    modelSelectionProjectionDefinition.apply, { lastUsed: null, pending: null },
+  )
+  return { ...(state.pending ?? state.lastUsed ?? fallback) }
 }
 
 /** The session-query surface the resolvers need — a structural port over the real engine for test fakes. */
@@ -73,11 +66,6 @@ export interface SessionRecordLike {
   persisted: boolean
 }
 
-/** Exact identity shared with the TUI recency sidecar. */
-function recencyKey(record: Pick<SessionRecencyRecord, 'sessionId' | 'createdAt' | 'cwd'>): string {
-  return JSON.stringify([record.sessionId, record.createdAt, record.cwd])
-}
-
 /** One resume candidate shown when a query matches more than one session. */
 export interface ResumeCandidate {
   /** The session id to resume. */
@@ -95,20 +83,6 @@ export type ResumeResolution =
   | { kind: 'unique'; id: SessionId }
   | { kind: 'none' }
   | { kind: 'ambiguous'; candidates: readonly ResumeCandidate[] }
-
-/**
- * Normalize a working-directory path for equality: resolve it, strip one
- * trailing separator, and fold case on Windows (drive letters and path case
- * are cosmetic there). Both sides of every cwd comparison must pass through
- * this function.
- * @param path - the path to normalize (a session header cwd or `process.cwd()`).
- * @returns the comparable form.
- */
-export function normalizeCwd(path: string): string {
-  let normalized = resolve(path)
-  if (normalized.length > 1 && normalized.endsWith(sep)) normalized = normalized.slice(0, -1)
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
-}
 
 /**
  * Map one turn end reason to a process exit code. `completed` succeeds; a
@@ -165,8 +139,8 @@ export async function resolveResumeTarget(query: ResumeQueryPort, text: string):
   try {
     await query.readSession(SessionId(text))
     return { kind: 'unique', id: SessionId(text) }
-  } catch {
-    // Not a readable full id — fall through to prefix and title matching.
+  } catch (error) {
+    if (!(error instanceof SessionQueryError && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND')) throw error
   }
   const records = await query.listSessions()
   const persisted = records.filter(record => record.persisted && !record.live)
@@ -197,12 +171,12 @@ export async function resolveResumeTarget(query: ResumeQueryPort, text: string):
  * everything up to and including the anchored turn's closing `turn/end` and
  * any trailing non-turn events, ending before the next `turn/start`. The
  * cut index doubles as the seed's event count because sequence numbers are
- * contiguous from 1. Null when no completed turn exists to fork from.
+ * zero-based and contiguous. Null when no completed turn exists to fork from.
  * @param events - the session log, oldest first.
  * @param atSeq - anchor the cut to the turn containing this event seq; beyond the log means "the last completed turn".
  * @returns the seed length (`events.slice(0, cut)`), or null.
  */
-export function forkCutPoint(events: readonly SessionEvent[], atSeq?: number): number | null {
+export function forkCutPoint(events: readonly Pick<SessionEvent, 'seq' | 'type'>[], atSeq?: number): number | null {
   const lastSeq = events.at(-1)?.seq ?? -1
   const anchored = atSeq === undefined ? undefined : events.find(event => event.type === 'turn/end' && event.seq >= atSeq)
   const boundary = anchored ?? (atSeq === undefined || atSeq > lastSeq ? events.findLast(event => event.type === 'turn/end') : undefined)
@@ -234,11 +208,11 @@ export async function resolveContinueSession(
   const target = normalizeCwd(cwd)
   const matches = records
     .filter(record => record.persisted && !record.live && record.header.cwd !== undefined && normalizeCwd(record.header.cwd) === target)
-  const lastUsedByLifecycle = new Map(recency.map(record => [recencyKey(record), record.lastUsedAt]))
+  const lastUsedByLifecycle = new Map(recency.map(record => [sessionRecencyKey(record), record.lastUsedAt]))
   const observed = matches.flatMap((record) => {
     const recordCwd = record.header.cwd
     if (recordCwd === undefined) return []
-    const lastUsedAt = lastUsedByLifecycle.get(recencyKey({
+    const lastUsedAt = lastUsedByLifecycle.get(sessionRecencyKey({
       sessionId: String(record.header.id),
       createdAt: record.header.createdAt,
       cwd: normalizeCwd(recordCwd),

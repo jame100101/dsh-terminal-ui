@@ -21,7 +21,7 @@ import type {
   ToolResultView,
   WebFetchResultView,
   WebSearchResultView,
-} from '@deepseek-ai/dsh-tools/presentation'
+} from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { projectFileDelta } from './diff-project'
 import { sanitizeTerminalText } from './sanitize'
@@ -54,17 +54,11 @@ function capLine(text: string): string {
   return `${prefix}…`
 }
 
-/** Flatten harness content blocks into plain text (tool-result blocks recurse). */
 function blocksText(blocks: readonly ContentBlock[] | undefined): string {
   if (blocks === undefined) return ''
   let out = ''
   for (const block of blocks) {
     if (block.type === 'text') out += block.text
-    else {
-      // Legacy persisted presentations may still contain the pre-0.2 nested result shape.
-      const legacy = block as unknown as { type: string; content?: readonly ContentBlock[] }
-      if (legacy.type === 'tool-result') out += blocksText(legacy.content)
-    }
   }
   return out
 }

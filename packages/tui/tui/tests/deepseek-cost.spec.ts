@@ -11,8 +11,8 @@ const oneMillionEach = {
 
 describe('DeepSeek cost estimation', () => {
   it('uses pi-ai rates and does not double-charge reasoning tokens', () => {
-    expect(deepSeekCostUsd('deepseek-official', 'deepseek-v4-flash', oneMillionEach)).toBeCloseTo(0.4228)
-    expect(deepSeekCostUsd('deepseek', 'deepseek-v4-pro', oneMillionEach)).toBeCloseTo(1.308625)
+    expect(deepSeekCostUsd('deepseek-official', 'deepseek-flash', oneMillionEach)).toBeCloseTo(1.506, 8)
+    expect(deepSeekCostUsd('deepseek', 'deepseek-v4-pro', oneMillionEach)).toBeCloseTo(5.324, 8)
   })
 
   it('leaves unknown routes unpriced', () => {

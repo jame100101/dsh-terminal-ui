@@ -77,8 +77,8 @@ describe('plugin version settings projection', () => {
   it('offers exact-version action only for owned bundles and separates pending installed/runtime versions', () => {
     const settings = empty()
     settings.bundles = [
-      { name: 'third-party-fixture', version: '1.0.0', installed: true, enabled: true, availability: 'profile' },
-      { name: '@jame100101/dsh-tui', version: '0.2.2', installed: true, enabled: true, availability: 'profile' },
+      { name: 'third-party-fixture', version: '1.0.0', installed: true, enabled: true, availability: 'profile', official: false, removable: false, rows: [], update: 'registry' },
+      { name: '@jame100101/dsh-tui', version: '0.2.2', installed: true, enabled: true, availability: 'profile', official: false, removable: false, rows: [], update: 'registry' },
     ]
     settings.pluginUpdates = [{ name: 'third-party-fixture', requestedVersion: '2.0.0', installedVersion: '2.0.0', phase: 'pending-restart', restartReason: 'no-hmr', rollbackSpec: 'third-party-fixture@1.0.0', rollback: 'available' }]
     const rows = buildSettingsRows({ settings, provider: '', model: '', reasoning: { effort: undefined, levels: [] } }, 'plugins', 'en')

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { SessionRecencyStore } from '../src/session-recency'
-import { normalizeCwd } from '../src/startup'
+import { normalizeCwd } from '../src/session-recency'
 
 /** Run one assertion against an isolated recency sidecar path. */
 async function withSidecar(

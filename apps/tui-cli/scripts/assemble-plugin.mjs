@@ -20,14 +20,14 @@ const wrapperRequire = createRequire(join(pkgDir, 'package.json'))
 const workspaceManifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-const HARNESS = '0.2.1-rc.2'
+const HARNESS = '0.2.3-alpha.3'
 import { PRESET_NAMES, terminalPresetSource } from './preset-assets.mjs'
 const sourceRequire = createRequire(join(root, 'package.json'))
 const INK_PATCH = 'patches/ink@7.1.1.patch'
 const PEERS = {
-  '@deepseek-ai/cordis': '4.0.5',
-  '@deepseek-ai/cordis-plugin-loader': '1.0.6',
-  '@deepseek-ai/schemastery': '3.18.5',
+  '@deepseek-ai/cordis': '4.2.0-alpha.2',
+  '@deepseek-ai/cordis-plugin-loader': '1.2.0-alpha.2',
+  '@deepseek-ai/schemastery': '3.20.0-alpha.2',
   '@deepseek-ai/dsh-agent': HARNESS,
   '@deepseek-ai/dsh-agent-default-model': HARNESS,
   '@deepseek-ai/dsh-agent-preset-registry': HARNESS,
@@ -42,7 +42,10 @@ const PEERS = {
   '@deepseek-ai/dsh-jobs': HARNESS,
   '@deepseek-ai/dsh-llm': HARNESS,
   '@deepseek-ai/dsh-llm-retry': HARNESS,
+  '@deepseek-ai/dsh-mcp-manager': HARNESS,
   '@deepseek-ai/dsh-message-feedback': HARNESS,
+  '@deepseek-ai/dsh-permission-presets': HARNESS,
+  '@deepseek-ai/dsh-plugin-manager': HARNESS,
   '@deepseek-ai/dsh-plan-mode': HARNESS,
   '@deepseek-ai/dsh-sandbox-policy': HARNESS,
   '@deepseek-ai/dsh-session': HARNESS,
@@ -54,7 +57,9 @@ const PEERS = {
   '@deepseek-ai/dsh-skill': HARNESS,
   '@deepseek-ai/dsh-subagent': HARNESS,
   '@deepseek-ai/dsh-token-meter': HARNESS,
+  '@deepseek-ai/dsh-tool-registry-ptc': HARNESS,
   '@deepseek-ai/dsh-tool-todo': HARNESS,
+  '@deepseek-ai/dsh-tool-workflow': HARNESS,
   '@deepseek-ai/dsh-tools': HARNESS,
   '@deepseek-ai/dsh-user-approval': HARNESS,
   '@deepseek-ai/dsh-user-questions': HARNESS,
@@ -114,11 +119,11 @@ export function assemblePlugin(destination = defaultOut) {
     name: workspaceManifest.name,
     description: 'Out-of-tree DeepSeek Harness TUI bundle (plugin mode)',
     version: workspaceManifest.version,
-    publishConfig: { access: 'public' },
+    publishConfig: workspaceManifest.publishConfig,
     repository: workspaceManifest.repository,
     homepage: 'https://github.com/jame100101/dsh-terminal-ui#readme',
     bugs: { url: 'https://github.com/jame100101/dsh-terminal-ui/issues' },
-    engines: { node: rootManifest.engines.node },
+    engines: { node: rootManifest.engines.node, dsh: HARNESS },
     type: 'module',
     main: 'lib/index.js',
     bin: { 'dsh-tui': 'bin/dsh-tui.js' },
@@ -130,7 +135,7 @@ export function assemblePlugin(destination = defaultOut) {
       commander: '15.0.0',
       ink: inkManifest.version,
       marked: '16.4.2',
-      react: '19.2.8',
+      react: '19.3.1',
       'string-width': '8.2.2',
     },
     bundledDependencies: ['ink'],

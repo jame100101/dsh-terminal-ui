@@ -1,14 +1,13 @@
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import { describe, expect, it } from 'vitest'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { renderAssistantResultPlain } from '../src/plain'
 import type { TuiNode } from '../src/types'
-import {
-  EXIT_FAILURE, EXIT_INTERRUPT, EXIT_OK, EXIT_USAGE, forkCutPoint, lastTurnNumber, mapTurnEndToExitCode,
-  normalizeCwd, resolveContinueSession, resolveResumeTarget, selectionFromRequestHistory, turnEndReasonAfter,
-} from '../src/startup'
+import { EXIT_FAILURE, EXIT_INTERRUPT, EXIT_OK, EXIT_USAGE, forkCutPoint, lastTurnNumber, mapTurnEndToExitCode, resolveContinueSession, resolveResumeTarget, selectionFromRequestHistory, turnEndReasonAfter } from '../src/startup'
+import { normalizeCwd } from '../src/session-recency'
 import type { ResumeQueryPort, SessionRecordLike } from '../src/startup'
 import type { SessionRecencyRecord } from '../src/session-recency'
 
@@ -47,7 +46,7 @@ function fakeQuery(records: readonly SessionRecordLike[], extras: readonly Sessi
   return {
     async readSession(id) {
       const found = readable.find(entry => entry.header.id === id)
-      if (found === undefined) throw new Error(`not found: ${String(id)}`)
+      if (found === undefined) throw new SessionQueryError(`not found: ${String(id)}`, 'SESSION_QUERY_SESSION_NOT_FOUND')
       return { session: found.header, events: [] }
     },
     async listSessions() {
@@ -65,12 +64,12 @@ function fakeQuery(records: readonly SessionRecordLike[], extras: readonly Sessi
 
 /** A minimal turn/end event fixture (seq is the 0-based index). */
 function endEvent(turn: number, reason: TurnEndReason): SessionEvent {
-  return { type: 'turn/end', data: { turn, reason } } as unknown as SessionEvent
+  return { type: 'turn/end', seq: SessionSeq(turn - 1), time: turn, data: { turn, reason } }
 }
 
 /** A minimal typed event fixture for fork-cut arithmetic. */
-function typedEvent(seq: number, type: string): SessionEvent {
-  return { seq, type } as unknown as SessionEvent
+function typedEvent(seq: number, type: SessionEvent['type']) {
+  return { seq: SessionSeq(seq), type }
 }
 
 describe('normalizeCwd', () => {
@@ -83,6 +82,10 @@ describe('normalizeCwd', () => {
     expect(normalizeCwd('C:\\Work\\Project')).toBe(normalizeCwd('c:\\work\\project'))
   })
 })
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface TurnEndReasonMap { 'quota-exceeded': { kind: 'quota-exceeded' } }
+}
 
 describe('mapTurnEndToExitCode', () => {
   it('maps completed to success and user aborts to the SIGINT convention', () => {
@@ -99,7 +102,7 @@ describe('mapTurnEndToExitCode', () => {
   })
 
   it('falls through plugin-extended reasons to the failure code', () => {
-    expect(mapTurnEndToExitCode({ kind: 'quota-exceeded' } as unknown as TurnEndReason)).toBe(EXIT_FAILURE)
+    expect(mapTurnEndToExitCode({ kind: 'quota-exceeded' })).toBe(EXIT_FAILURE)
   })
 })
 
@@ -124,10 +127,10 @@ describe('selectionFromRequestHistory', () => {
   const fallback = { provider: 'fallback-provider', model: 'fallback-model', reasoningEffort: ReasoningEffortId('low') }
 
   it('uses the latest canonical request header from the target log', () => {
-    const events = [
-      { type: 'request/header', data: { header: { config: { provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high') } }, reason: 'initial' } },
-      { type: 'request/header', data: { header: { config: { provider: 'provider-b', model: 'model-b' } }, reason: 'change' } },
-    ] as unknown as SessionEvent[]
+    const events: SessionEvent[] = [
+      { seq: SessionSeq(0), time: 1, type: 'request/header', data: { header: { config: { provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high') } }, reason: 'initial' } },
+      { seq: SessionSeq(1), time: 2, type: 'request/header', data: { header: { config: { provider: 'provider-b', model: 'model-b' } }, reason: 'change' } },
+    ]
     expect(selectionFromRequestHistory(events, fallback)).toEqual({ provider: 'provider-b', model: 'model-b' })
   })
 
@@ -137,8 +140,8 @@ describe('selectionFromRequestHistory', () => {
   })
 
   it('does not freeze an adapter-derived effort as an explicit selection', () => {
-    const events = [{
-      type: 'request/header',
+    const events: SessionEvent[] = [{
+      seq: SessionSeq(0), time: 1, type: 'request/header',
       data: {
         header: {
           config: { provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high') },
@@ -146,15 +149,15 @@ describe('selectionFromRequestHistory', () => {
         },
         reason: 'initial',
       },
-    }] as unknown as SessionEvent[]
+    }]
     expect(selectionFromRequestHistory(events, fallback)).toEqual({ provider: 'provider-a', model: 'model-a' })
   })
 
   it('reconstructs a fork route from the seed prefix rather than the parent tail', () => {
-    const events = [
-      { type: 'request/header', data: { header: { config: { provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high') } }, reason: 'initial' } },
-      { type: 'request/header', data: { header: { config: { provider: 'provider-b', model: 'model-b', reasoningEffort: ReasoningEffortId('low') } }, reason: 'change' } },
-    ] as unknown as SessionEvent[]
+    const events: SessionEvent[] = [
+      { seq: SessionSeq(0), time: 1, type: 'request/header', data: { header: { config: { provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high') } }, reason: 'initial' } },
+      { seq: SessionSeq(1), time: 2, type: 'request/header', data: { header: { config: { provider: 'provider-b', model: 'model-b', reasoningEffort: ReasoningEffortId('low') } }, reason: 'change' } },
+    ]
     expect(selectionFromRequestHistory(events.slice(0, 1), fallback)).toEqual({
       provider: 'provider-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high'),
     })
@@ -173,7 +176,7 @@ describe('forkCutPoint', () => {
   })
 
   it('includes trailing non-turn events after the boundary', () => {
-    const events = [typedEvent(0, 'turn/start'), typedEvent(1, 'turn/end'), typedEvent(2, 'status'), typedEvent(3, 'turn/start')]
+    const events = [typedEvent(0, 'turn/start'), typedEvent(1, 'turn/end'), typedEvent(2, 'request/context'), typedEvent(3, 'turn/start')]
     expect(forkCutPoint(events)).toBe(3)
   })
 
@@ -198,6 +201,12 @@ describe('forkCutPoint', () => {
 })
 
 describe('resolveResumeTarget', () => {
+  it('preserves read errors when an exact session exists but cannot be opened', async () => {
+    const query = fakeQuery([])
+    const error = new Error('unreadable session')
+    query.readSession = async () => { throw error }
+    await expect(resolveResumeTarget(query, 'session-a')).rejects.toBe(error)
+  })
   it('resolves an exact full id even when the listing does not include it', async () => {
     const query = fakeQuery([record('session-recent', 3, '/recent')], [record('session-old', 1, '/old')])
     expect(await resolveResumeTarget(query, 'session-old')).toEqual({ kind: 'unique', id: SessionId('session-old') })

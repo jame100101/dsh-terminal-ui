@@ -12,7 +12,7 @@ const light = appearance === 'light'
 assert(home && output && basename(home).startsWith('dsh-transcript-'), 'requires a new disposable preview home')
 const require = createRequire(import.meta.url)
 const manifest = JSON.parse(await readFile(require.resolve('@deepseek-ai/dsh/package.json'), 'utf8'))
-assert.equal(manifest.version, '0.2.1-rc.2')
+assert.equal(manifest.version, '0.2.3-alpha.3')
 await mkdir(output, { recursive: true })
 const terminal = new xterm.Terminal({ cols: 100, rows: 32, allowProposedApi: true })
 // Use the renderer's Unicode widths; xterm's default Unicode 6 treats modern emoji as one cell.
@@ -92,10 +92,10 @@ async function capture(name) {
     assert(cells.some(cell => cell.underline && cell.text === 'd'), 'table retains link underline')
   }
   if (light) assert(cells.some(cell => cell.x === 0 && cell.y === 1 && cell.bg === '#fafafa'), 'light surface has a readable background')
-  const data = { name, cols: terminal.cols, rows: terminal.rows, source: 'Actual official rc.2 host PTY; replay font is not the macOS Terminal font', cells, lines: lines() }
+  const data = { name, cols: terminal.cols, rows: terminal.rows, source: 'Actual official 0.2.3-alpha.3 host PTY; replay font is not the macOS Terminal font', cells, lines: lines() }
   await writeFile(join(output, `${name}.json`), JSON.stringify(data, null, 2) + '\n')
   await writeFile(join(output, `${name}.txt`), lines().join('\n') + '\n')
-  const html = `<!doctype html><meta charset="utf-8"><title>DSH-TUI ${name} — actual PTY replay</title><style>body{margin:24px;background:#101010;color:#aaa;font:14px system-ui}h1{font-size:16px;font-weight:500}p{font-size:12px}section{position:relative;width:${terminal.cols * 10}px;height:${terminal.rows * 22}px;background:#161616;border:1px solid #444}span{position:absolute;height:22px;line-height:22px;white-space:pre;font:16px/22px Menlo,monospace}</style><h1>DSH-TUI · ${escape(name)} · Harness rc.2</h1><p>真实隔离宿主 PTY 画面重放 · 非 macOS Terminal 原生窗口截图 · ${terminal.cols} × ${terminal.rows}</p><section>${spans.join('')}</section>`
+  const html = `<!doctype html><meta charset="utf-8"><title>DSH-TUI ${name} — actual PTY replay</title><style>body{margin:24px;background:#101010;color:#aaa;font:14px system-ui}h1{font-size:16px;font-weight:500}p{font-size:12px}section{position:relative;width:${terminal.cols * 10}px;height:${terminal.rows * 22}px;background:#161616;border:1px solid #444}span{position:absolute;height:22px;line-height:22px;white-space:pre;font:16px/22px Menlo,monospace}</style><h1>DSH-TUI · ${escape(name)} · Harness 0.2.3-alpha.3</h1><p>真实隔离宿主 PTY 画面重放 · 非 macOS Terminal 原生窗口截图 · ${terminal.cols} × ${terminal.rows}</p><section>${spans.join('')}</section>`
   await writeFile(join(output, `${name}.html`), html)
   captures.push({ name, cols: terminal.cols, rows: terminal.rows })
 }

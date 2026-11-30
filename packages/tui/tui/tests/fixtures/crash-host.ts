@@ -53,7 +53,7 @@ ctx.tools.register(defineTool({
 const prompt = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 if (mode === 'crash') {
   const created = await createTuiAgent(ctx, workspace)
-  created.ref.current = { provider: 'crash-test', model: 'fixture' }
+  created.agent.model.select({ provider: 'crash-test', model: 'fixture' })
   created.agent.followup(prompt('perform the effect'))
   await created.agent.whenIdle()
 } else {

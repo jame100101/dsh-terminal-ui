@@ -63,7 +63,7 @@ describe('official Plan and sandbox mode boundaries', () => {
       const peer = await createTuiAgent(ctx, workspace, preset)
       const agent = created.agent
       const plan = ctx.agentPresets.serviceFor(agent, 'planMode')!
-      const baselineTools = ctx.tools.schemas(agent).map(tool => tool.name).sort()
+      const baselineTools = ctx.tools.getAll(agent).map(tool => tool.name).sort()
       const peerPolicy = ctx.sandboxPolicy.resolve({ session: peer.agent.session })
       const initialApprovalEvents = agent.session.snapshotEvents().filter(event => event.type.startsWith('approval/'))
       const initialSandboxEvents = agent.session.snapshotEvents().filter(event => event.type === 'sandbox/mode')
@@ -75,7 +75,9 @@ describe('official Plan and sandbox mode boundaries', () => {
             expect(await ctx.commands.execute(agent, active ? '/plan' : '/plan off', [], new AbortController().signal)).toBeDefined()
             expect(plan.get(agent)).toMatchObject({ active })
             expect(ctx.sandboxPolicy.resolve({ session: agent.session })).toMatchObject({ mode, workspaceRoot: workspace })
-            expect(ctx.tools.schemas(agent).map(tool => tool.name).sort()).toEqual(baselineTools)
+            const expectedTools = preset === 'standard' ? [...baselineTools, 'exit_plan_mode'].sort() : baselineTools
+            expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual(expectedTools)
+            expect(ctx.tools.getAll(peer.agent).map(tool => tool.name).sort()).toEqual(baselineTools)
             expect(ctx.agentPresets.serviceFor(peer.agent, 'planMode')!.get(peer.agent).active).toBe(false)
             expect(ctx.sandboxPolicy.resolve({ session: peer.agent.session })).toEqual(peerPolicy)
           }
@@ -113,7 +115,7 @@ describe('official Plan and sandbox mode boundaries', () => {
     const adapter = new GatedAdapter([textResponse('first'), textResponse('next')])
     const off = ctx.llm.registerAdapter(['modes-pending'], adapter)
     const created = await createTuiAgent(ctx, workspace, 'standard')
-    created.ref.current = { provider: 'modes-pending', model: 'fixture' }
+    created.agent.model.select({ provider: 'modes-pending', model: 'fixture' })
     const plan = ctx.agentPresets.serviceFor(created.agent, 'planMode')!
     const policy = ctx.sandboxPolicy.resolve({ session: created.agent.session })
     try {
@@ -142,7 +144,7 @@ describe('official Plan and sandbox mode boundaries', () => {
     const adapter = new MockAdapter([textResponse('plan response')])
     const off = ctx.llm.registerAdapter(['modes-test'], adapter)
     const created = await createTuiAgent(ctx, workspace, 'standard')
-    created.ref.current = { provider: 'modes-test', model: 'fixture' }
+    created.agent.model.select({ provider: 'modes-test', model: 'fixture' })
     const id = created.agent.id
     try {
       setSandboxMode(created.agent.session, 'read-only')
@@ -165,7 +167,7 @@ describe('official Plan and sandbox mode boundaries', () => {
     } finally { await created.handle.dispose(); off() }
   }, 20000)
 
-  it('invalidates cold title cache after a real rc.2 rename and flush', async () => {
+  it('invalidates cold title cache after a real host rename and flush', async () => {
     const adapter = new MockAdapter([])
     const off = ctx.llm.registerAdapter(['title-cache-test'], adapter)
     const created = await createTuiAgent(ctx, workspace, 'standard')

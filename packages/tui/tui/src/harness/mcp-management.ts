@@ -1,18 +1,28 @@
 import { readFile, stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { isAbsolute } from 'node:path'
+import { parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import { profilePatchEntry } from '../patch-toggle'
 import { createLoaderStateWaiter, mutatePatch, rollbackPatch, toggleProfilePlugin, type PluginToggleOptions } from '../plugin-toggle-runtime'
 import type { McpOperation } from './adapter'
 const moduleName = '@deepseek-ai/dsh-mcp-client'
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function validTimeout(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 2_147_483_647
+}
+
 /** Validate inert JSON; credentials never enter the UI projection or error text. */
 export function parseMcpConfig(text: string): Record<string, unknown> & { serverName: string } {
   if (new TextEncoder().encode(text).byteLength > 65536) throw new Error('MCP configuration exceeds 64 KiB')
-  let c: Record<string, unknown>
+  let c: unknown
   try { c = JSON.parse(text) } catch { throw new Error('Invalid MCP JSON') }
-  if (!c || Array.isArray(c) || typeof c !== 'object' || typeof c.serverName !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(c.serverName)) throw new Error('Invalid serverName')
-  const common = ['serverName','transport','toolCallTimeoutMs','failOnStartupError','maxInstructionBytes','reconnect']
-  const allowed = c.transport === 'stdio' ? [...common,'command','args','env','cwd'] : c.transport === 'streamable-http' ? [...common,'url','headers'] : []
+  if (!isRecord(c) || typeof c.serverName !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(c.serverName)) throw new Error('Invalid serverName')
+  const common = ['serverName', 'transport', 'toolCallTimeoutMs', 'startupTimeoutMs', 'closeTimeoutMs',
+    'expandTemplates', 'failOnStartupError', 'maxInstructionBytes', 'toolLoading', 'catalogDescriptionMaxLength', 'reconnect']
+  const allowed = c.transport === 'stdio' ? [...common,'command','args','env','cwd'] : c.transport === 'streamable-http' ? [...common,'url','headers','oauth'] : []
   if (!allowed.length || Object.keys(c).some(key => !allowed.includes(key))) throw new Error('Unsupported MCP transport or field')
   if (c.transport === 'stdio') {
     if (typeof c.command !== 'string' || !c.command.trim() || c.command.includes('\0')) throw new Error('Expected executable command')
@@ -28,6 +38,24 @@ export function parseMcpConfig(text: string): Record<string, unknown> & { server
     if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value) || Object.values(value).some(v => typeof v !== 'string'))) throw new Error(field + ' must contain string values')
   }
   for (const field of ['toolCallTimeoutMs','maxInstructionBytes']) if (c[field] !== undefined && (!Number.isSafeInteger(c[field]) || Number(c[field]) <= 0)) throw new Error('Invalid numeric MCP option')
+  for (const field of ['startupTimeoutMs', 'closeTimeoutMs']) {
+    if (c[field] !== undefined && !validTimeout(c[field])) throw new Error('Invalid MCP timeout')
+  }
+  if (c.expandTemplates !== undefined && typeof c.expandTemplates !== 'boolean') throw new Error('Invalid template expansion setting')
+  if (c.toolLoading !== undefined && c.toolLoading !== 'eager' && c.toolLoading !== 'on-demand') throw new Error('Invalid MCP tool loading mode')
+  if (c.catalogDescriptionMaxLength !== undefined && !(typeof c.catalogDescriptionMaxLength === 'number'
+    && Number.isSafeInteger(c.catalogDescriptionMaxLength) && c.catalogDescriptionMaxLength >= 4)) throw new Error('Invalid MCP catalog description length')
+  if (c.oauth !== undefined) {
+    const oauth = c.oauth
+    if (!isRecord(oauth) || typeof oauth.credentialKey !== 'string' || !oauth.credentialKey.startsWith('mcp-client/')
+      || Object.keys(oauth).some(key => !['credentialKey', 'clientId', 'scope', 'requestTimeoutMs', 'authorizationTimeoutMs'].includes(key))
+      || (oauth.clientId !== undefined && (typeof oauth.clientId !== 'string' || !oauth.clientId.trim()))
+      || (oauth.scope !== undefined && typeof oauth.scope !== 'string')
+      || (oauth.requestTimeoutMs !== undefined && !validTimeout(oauth.requestTimeoutMs))
+      || (oauth.authorizationTimeoutMs !== undefined && !validTimeout(oauth.authorizationTimeoutMs))) throw new Error('Invalid MCP OAuth configuration')
+    try { parseCredentialKey(oauth.credentialKey) } catch { throw new Error('Invalid MCP OAuth credential key') }
+    if (isRecord(c.headers) && Object.keys(c.headers).some(name => name.toLowerCase() === 'authorization')) throw new Error('OAuth conflicts with the Authorization header')
+  }
   if (c.failOnStartupError !== undefined && typeof c.failOnStartupError !== 'boolean') throw new Error('Invalid startup policy')
   if (c.reconnect !== undefined) {
     if (!c.reconnect || typeof c.reconnect !== 'object' || Array.isArray(c.reconnect)) throw new Error('Invalid reconnect policy')
@@ -35,7 +63,7 @@ export function parseMcpConfig(text: string): Record<string, unknown> & { server
       if (key === 'enabled' ? typeof value !== 'boolean' : !['initialDelayMs','maxDelayMs','maxAttempts'].includes(key) || !Number.isSafeInteger(value) || Number(value) < 1) throw new Error('Invalid reconnect option')
     }
   }
-  return c as Record<string, unknown> & { serverName: string }
+  return { ...c, serverName: c.serverName }
 }
 export function appendMcpEntry(text: string, config: Record<string, unknown> & { serverName: string }): string {
   const id = 'mcp-' + config.serverName

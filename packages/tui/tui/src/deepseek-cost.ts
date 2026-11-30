@@ -1,13 +1,3 @@
-/**
- * DeepSeek session-cost estimation for the terminal surface.
- *
- * Rates mirror the DeepSeek entries shipped by pi-ai 0.82.1 and use the
- * same USD-per-million-token arithmetic as pi's footer. The TUI keeps the
- * two small catalog rows locally instead of importing pi-ai's provider graph
- * into the terminal render bundle.
- * @module @deepseek-ai/dsh-tui/src/deepseek-cost
- */
-
 import type { TokenTotals } from './types'
 
 interface ModelRates {
@@ -17,10 +7,10 @@ interface ModelRates {
   readonly cacheWrite: number
 }
 
-/** USD prices per one million tokens, synchronized with pi-ai 0.82.1. */
+/** USD per million tokens from the locked pi-ai 1.7.0 DeepSeek catalog. Keep the provider graph out of Ink. */
 const DEEPSEEK_RATES: Readonly<Record<string, ModelRates>> = {
-  'deepseek-v4-flash': { input: 0.14, output: 0.28, cacheRead: 0.0028, cacheWrite: 0 },
-  'deepseek-v4-pro': { input: 0.435, output: 0.87, cacheRead: 0.003625, cacheWrite: 0 },
+  'deepseek-flash': { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+  'deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
 }
 
 const DEEPSEEK_PROVIDERS = new Set(['deepseek', 'deepseek-official'])

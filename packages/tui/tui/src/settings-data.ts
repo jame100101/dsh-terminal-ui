@@ -142,12 +142,13 @@ export function buildSettingsRows(
       return [
         ...plugins.map(plugin => ({ key: `mcp-plugin-${plugin.id}`, text: `${plugin.id} · ${plugin.name} · ${plugin.enabled ? 'enabled' : 'disabled'} · ${plugin.loaded ? 'loaded' : 'not loaded'}`, dim: !plugin.toggleable || plugin.name !== '@deepseek-ai/dsh-mcp-client', ...(plugin.toggleable && plugin.name === '@deepseek-ai/dsh-mcp-client' ? { action: 'manage-mcp' as const, meta: { id: plugin.id, enabled: plugin.enabled } } : {}) })),
         ...plugins.filter(plugin => plugin.name === '@deepseek-ai/dsh-mcp-client' && plugin.enabled && plugin.toggleable).map(plugin => ({ key: `mcp-reconnect-${plugin.id}`, text: `  ${locale === 'en' ? 'Reconnect' : '重新连接'} ${plugin.id}`, action: 'manage-mcp' as const, meta: { id: plugin.id, name: 'reconnect' } })),
+        ...(data.managedMcp ?? []).map(server => ({ key: `managed-mcp-${server.name}`, text: `${server.name} · ${server.state}`, dim: true })),
         ...(data.mcp ?? []).map(server => ({ key: `mcp-tools-${server.id}`, text: `  ${server.server} · ${server.transport} · ${server.toolCount} visible tools${server.tools.length ? ': ' + server.tools.join(', ') : ''}`, dim: true })),
         { key: 'mcp-management', text: '/mcp add /absolute/server.json · update <entry-id> /absolute/server.json · enable|disable|reconnect|remove <entry-id>', dim: true },
-        { key: 'mcp-auth', text: locale === 'en' ? 'HTTP headers / stdio env: configure in local JSON. OAuth login is not exposed by Harness rc.2.' : 'HTTP headers / stdio env：在本地 JSON 配置；Harness rc.2 未公开 OAuth 登录接口。', dim: true },
-        ...(plugins.length === 0 ? [{ key: 'mcp-empty', text: locale === 'en' ? 'No MCP plugin entries exposed by the current profile.' : '当前 profile 未提供 MCP 插件条目。', dim: true }] : []),
+        { key: 'mcp-auth', text: locale === 'en' ? 'Configure HTTP headers, HTTP OAuth or stdio environment in the server JSON.' : '可在服务器 JSON 中配置 HTTP 请求头、HTTP OAuth 或 stdio 环境变量。', dim: true },
+        ...(plugins.length === 0 && !data.managedMcp?.length ? [{ key: 'mcp-empty', text: locale === 'en' ? 'No MCP plugin entries exposed by the current profile.' : '当前 profile 未提供 MCP 插件条目。', dim: true }] : []),
         ...readOnlyNamespaces(data, namespaces.map(item => item.ns), locale, 'mcp'),
-        { key: 'mcp-connections', text: locale === 'en' ? 'Server connections and tool discovery: unavailable in this snapshot; loaded plugin does not prove a connected server.' : '服务器连接与工具发现：当前快照不可用；插件已加载不代表服务器已连接。', dim: true },
+        { key: 'mcp-connections', text: locale === 'en' ? 'Connection states come from MCP Manager. A loaded plugin does not prove a connected server.' : '连接状态来自 MCP Manager。插件的加载状态只反映入口是否就绪。', dim: true },
         { key: 'mcp-source', text: locale === 'en' ? 'Source: official loader inventory and public settings descriptors. Manage enablement on Plugins.' : '来源：官方 Loader 清单与公开设置描述；在 Plugins 页管理启停。', dim: true },
       ]
     }
@@ -246,10 +247,11 @@ export function buildSettingsRows(
       for (const bundle of data.bundles ?? []) {
         const blocked = bundleUpdateBlockedReason(bundle)
         if (!blocked) rows.push({ key: `bundle-select-${bundle.name}`, text: `${bundle.enabled ? '●' : '○'} ${locale === 'zh' ? '启用插件包' : 'Enable bundle'} ${bundle.name}`, action: 'toggle-bundle', meta: { name: bundle.name, enabled: bundle.enabled } })
+        const updateBlocked = blocked ?? (bundle.update === 'registry' ? undefined : 'registry-update-unavailable')
         rows.push({ key: `bundle-update-${bundle.name}`, text: locale === 'en'
-          ? `${bundle.name} · ${blocked ? `version change unavailable: ${blocked}` : 'Install exact version…'}`
-          : `${bundle.name} · ${blocked ? `不可变更版本：${blocked}` : '安装指定精确版本…'}`,
-          ...(blocked ? { dim: true } : { action: 'update-plugin' as const, meta: { name: bundle.name, ...(bundle.version ? { version: bundle.version } : {}) } }),
+          ? `${bundle.name} · ${updateBlocked ? `version change unavailable: ${updateBlocked}` : 'Update to exact version…'}`
+          : `${bundle.name} · ${updateBlocked ? `不可变更版本：${updateBlocked}` : '更新到指定版本…'}`,
+          ...(updateBlocked ? { dim: true } : { action: 'update-plugin' as const, meta: { name: bundle.name, ...(bundle.version ? { version: bundle.version } : {}) } }),
         })
       }
       for (const bundle of data.bundles ?? []) {
@@ -312,9 +314,12 @@ export function buildSettingsRows(
       rows.push({ key: 'ptc-runtime', text: locale === 'en'
         ? `PTC runtime · ${data.ptc === undefined ? 'unknown' : data.ptc.available ? 'available' : 'unavailable'} · execution mode: ${mode ?? 'unknown'}`
         : `PTC 运行时 · ${data.ptc === undefined ? '未知' : data.ptc.available ? '可用' : '不可用'} · 执行模式：${mode ?? '未知'}`, dim: true })
-      if (mode !== undefined) rows.push({ key: 'ptc-memory', text: locale === 'en'
-        ? mode === 'persistent-in-memory' ? 'PTC memory belongs to its owner and is lost on restart, owner release, cancellation, timeout or sandbox change; session resume does not restore it' : 'PTC starts a fresh process for each call; variables do not persist between calls'
-        : mode === 'persistent-in-memory' ? 'PTC 内存归所属 owner 持有；重启、owner 释放、取消、超时或沙箱变更后丢失，会话恢复不会恢复该内存' : 'PTC 每次调用启动新进程；调用之间不保留变量', dim: true })
+      if (mode === 'vm-script') rows.push({ key: 'ptc-memory', text: data.ptc?.scriptPersistence
+        ? (locale === 'en' ? 'Each owner retains its VM context until release or termination.' : '每个 owner 的 VM 上下文在释放或终止时清除。')
+        : (locale === 'en' ? 'Each call starts a fresh VM context.' : '每次调用创建独立的 VM 上下文。'), dim: true })
+      else if (mode !== undefined) rows.push({ key: 'ptc-memory', text: locale === 'en'
+        ? mode === 'persistent-in-memory' ? 'PTC memory belongs to its owner and is lost on restart, release or forced termination. Cooperative cancellation preserves it.' : 'PTC starts a fresh process for each call; variables do not persist between calls'
+        : mode === 'persistent-in-memory' ? 'PTC 内存由各 owner 独立持有。重启、释放或强制终止会清空内存，协作取消会保留内存。' : 'PTC 每次调用启动新进程；调用之间不保留变量', dim: true })
       if (data.presets.length === 0) {
         rows.push({ key: 'p-empty', text: locale === 'en' ? '(no agent presets composed — the agent-preset-registry service is not mounted in this profile)' : '（没有可用的 agent 预设——当前 profile 未挂载 agent-preset-registry 服务）', dim: true })
         return rows
@@ -353,27 +358,16 @@ function readOnlyNamespaces(data: SettingsData, names: readonly string[], locale
  * every result names the session it folded. Declared structurally so this
  * zero-Cordis module stays decoupled from the query service.
  */
-export interface TitleObservationResult {
-  sessionId: string
-  status: 'fulfilled' | 'rejected'
-  value?: { title?: { title?: string } }
-}
+export type TitleObservationResult =
+  | { sessionId: string; status: 'rejected' }
+  | { sessionId: string; status: 'fulfilled'; value: { title?: { title: string } } }
 
-/**
- * Key session-title observations by session id. The query returns one result
- * per requested id in input order, but the caller then filters a SUBSET of
- * the requested sessions (live ids are dropped from the corpus rows), so
- * index-aligned lookups shift by one for every row after a live session —
- * each row showed the NEXT record's title and Enter resumed the session one
- * below the row the user picked. Id-keyed lookups are immune to filtering.
- * @param results - the title observations to index.
- * @returns fulfilled non-empty titles keyed by session id.
- */
+// Live ids are filtered after the query, so positional title lookups would shift cold rows.
 export function sessionTitlesById(results: readonly TitleObservationResult[]): Map<string, string> {
   const titles = new Map<string, string>()
   for (const result of results) {
     if (result.status !== 'fulfilled') continue
-    const title = result.value?.title?.title
+    const title = result.value.title?.title
     if (title !== undefined && title !== '') titles.set(result.sessionId, title)
   }
   return titles

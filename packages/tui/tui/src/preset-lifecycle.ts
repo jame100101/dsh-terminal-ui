@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { Agent, AgentHandle, ModelSelection, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, ModelSelection } from '@deepseek-ai/dsh-agent'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -47,8 +47,6 @@ export interface CreatedTuiAgent {
   handle: AgentHandle
   /** The model route captured when the agent was created. */
   selection: ModelSelection
-  /** Mutable model selection installed in the agent scope. */
-  ref: ModelSelectionRef
   /** The actual preset id written to the session header, when presets are composed. */
   presetId?: string
 }
@@ -92,14 +90,13 @@ export async function createTuiAgent(
   requestedPreset?: string,
 ): Promise<CreatedTuiAgent> {
   const selection = ctx.agentDefaultModel.currentSelection()
-  const ref: ModelSelectionRef = { current: selection, assembled: undefined }
   const preset = await resolveTuiPreset(ctx, requestedPreset)
   const handle = await ctx.agents.create({
     sessionId: SessionId(`session-${randomUUID()}`),
     meta: { cwd, ...(preset.kind === 'preset' ? { agentPreset: preset.id } : {}) },
     agentOptions: { provider: selection.provider, model: selection.model },
     setup: async (agentCtx) => {
-      installModelSelection(agentCtx, ref)
+      installModelSelection(agentCtx)
       if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)
     },
   })
@@ -107,7 +104,6 @@ export async function createTuiAgent(
     agent: handle.agent,
     handle,
     selection,
-    ref,
     ...(preset.kind === 'preset' ? { presetId: preset.id } : {}),
   }
 }
@@ -188,7 +184,7 @@ export async function applyTuiPreset(options: {
   const current = recordedPreset(options.agent.session.header, options.agent.session.snapshotEvents())
   const outcome = current === preset.id ? 'unchanged' : options.isLocked() ? 'saved-default' : 'switched'
   if (outcome === 'switched') {
-    // rc.2 select owns recomposition and its durable event; never append a duplicate.
+    // Preset selection owns recomposition and its durable event; never append a duplicate.
     await options.registry.select(options.agent, preset.id)
     guard()
   }

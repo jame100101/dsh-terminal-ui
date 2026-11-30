@@ -560,7 +560,7 @@ describe('authoritative runtime capabilities', () => {
   it.each(['en', 'zh'] as const)('separates bundle install, selection and entry activation (%s)', locale => {
     const fixture = modelsSettings()
     fixture.settings.plugins = [{ id: 'x', name: 'plugin', enabled: true, loaded: false, toggleable: false }]
-    fixture.settings.bundles = [{ name: 'bundle', installed: true, enabled: true, availability: 'profile' }]
+    fixture.settings.bundles = [{ name: 'bundle', installed: true, enabled: true, availability: 'profile', official: false, removable: false, rows: [], update: 'registry' }]
     const rows = buildSettingsRows(fixture, 'plugins', locale)
     expect(rows.find(row => row.key === 'pl-x')?.text).toContain(locale === 'en' ? 'not loaded' : '未加载')
     expect(rows.find(row => row.key === 'bundle-bundle')?.text).toContain(locale === 'en' ? 'profile-installed' : 'profile 已安装')
@@ -613,6 +613,8 @@ describe('phase 2 settings pages', () => {
     expect(text).toContain('timeout · 30000')
     expect(text).toContain('does not prove a connected server')
     expect(text).not.toContain('MUST-NOT-LEAK')
+    fixture.settings.managedMcp = [{ name: 'docs', state: 'waiting-credentials' }]
+    expect(buildSettingsRows(fixture, 'mcp', 'en').find(row => row.key === 'managed-mcp-docs')?.text).toBe('docs · waiting-credentials')
     expect(buildSettingsRows(modelsSettings(), 'mcp', 'en').some(row => row.key === 'mcp-empty')).toBe(true)
   })
   it('diagnostics carries observed session, PTC and credential sources with explicit unknowns', () => {

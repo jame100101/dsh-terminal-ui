@@ -12,14 +12,14 @@ const evidence = JSON.parse(await readFile(evidencePath, 'utf8'))
 const clean = await realpath(evidence.clean)
 const home = await realpath(evidence.dshHome)
 assert(basename(clean).startsWith('dsh-official-clean-') && basename(home).startsWith('dsh-official-home-'))
-assert.equal(evidence.installedDsh, '0.2.1-rc.2')
+assert.equal(evidence.installedDsh, '0.2.3-alpha.3')
 const require = createRequire(join(clean, 'package.json'))
 const manifestPath = require.resolve('@deepseek-ai/dsh/package.json')
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
 const binary = resolve(dirname(manifestPath), manifest.bin.dsh)
 await mkdir(output, { recursive: true })
 const terminal = new xterm.Terminal({ cols: 80, rows: 24, allowProposedApi: true })
-const pty = nodePty.spawn(process.execPath, [binary, '--profile', 'tui'], { cols: 80, rows: 24, cwd: clean, name: 'xterm-256color', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, DSH_HOME: home, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', FORCE_COLOR: '3' } })
+const pty = nodePty.spawn(process.execPath, [binary, '--profile', 'tui'], { cols: 80, rows: 24, cwd: clean, name: 'xterm-256color', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', FORCE_COLOR: '3' } })
 let raw = '', parsed = Promise.resolve()
 pty.onData(data => { raw += data; parsed = parsed.then(() => new Promise(resolve => terminal.write(data, resolve))) })
 terminal.onData(data => pty.write(data))
@@ -59,10 +59,10 @@ async function capture(name) {
     cells.push(data)
     spans.push(`<span style="left:${x * 10}px;top:${y * 22}px;width:${cell.getWidth() * 10}px;color:${fg};background:${bg};font-weight:${data.bold ? 700 : 400};opacity:${data.dim ? 0.65 : 1}">${escape(text)}</span>`)
   }
-  const data = { name, cols: terminal.cols, rows: terminal.rows, cursor: { x: terminal.buffer.active.cursorX, y: terminal.buffer.active.cursorY }, source: 'Actual official rc.2 host PTY; replay font is not the macOS Terminal font', cells, lines: lines() }
+  const data = { name, cols: terminal.cols, rows: terminal.rows, cursor: { x: terminal.buffer.active.cursorX, y: terminal.buffer.active.cursorY }, source: 'Actual official 0.2.3-alpha.3 host PTY; replay font is not the macOS Terminal font', cells, lines: lines() }
   await writeFile(join(output, `${name}.json`), JSON.stringify(data, null, 2) + '\n')
   await writeFile(join(output, `${name}.txt`), lines().join('\n') + '\n')
-  const html = `<!doctype html><meta charset="utf-8"><title>DSH-TUI ${name} — actual PTY replay</title><style>body{margin:24px;background:#101010;color:#aaa;font:14px system-ui}h1{font-size:16px;font-weight:500}p{font-size:12px}section{position:relative;width:${terminal.cols * 10}px;height:${terminal.rows * 22}px;background:#161616;border:1px solid #444}span{position:absolute;height:22px;line-height:22px;white-space:pre;font:16px/22px Menlo,monospace}</style><h1>DSH-TUI · ${escape(name)} · Harness rc.2</h1><p>真实隔离宿主 PTY 画面重放 · 非 macOS Terminal 原生窗口截图 · ${terminal.cols} × ${terminal.rows}</p><section>${spans.join('')}</section>`
+  const html = `<!doctype html><meta charset="utf-8"><title>DSH-TUI ${name} — actual PTY replay</title><style>body{margin:24px;background:#101010;color:#aaa;font:14px system-ui}h1{font-size:16px;font-weight:500}p{font-size:12px}section{position:relative;width:${terminal.cols * 10}px;height:${terminal.rows * 22}px;background:#161616;border:1px solid #444}span{position:absolute;height:22px;line-height:22px;white-space:pre;font:16px/22px Menlo,monospace}</style><h1>DSH-TUI · ${escape(name)} · Harness 0.2.3-alpha.3</h1><p>真实隔离宿主 PTY 画面重放 · 非 macOS Terminal 原生窗口截图 · ${terminal.cols} × ${terminal.rows}</p><section>${spans.join('')}</section>`
   await writeFile(join(output, `${name}.html`), html)
   captures.push({ name, cols: terminal.cols, rows: terminal.rows })
 }

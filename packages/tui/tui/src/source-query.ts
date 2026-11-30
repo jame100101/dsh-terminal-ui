@@ -46,7 +46,7 @@ export async function readToolSource(query: Pick<SessionQueryEngine, 'observeSes
         records.push(event)
       } else if (event.type === 'tool/result') {
         const decoded = decodeToolResult(event)
-        if (decoded?.callId !== identity.callId) continue
+        if (decoded.callId !== identity.callId) continue
         results++
         result = { content: decoded.content, isError: decoded.isError,
           ...(event.data.meta === undefined ? {} : { meta: event.data.meta }) }

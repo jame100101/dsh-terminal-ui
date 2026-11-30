@@ -11,14 +11,18 @@ describe('streaming to settled projection identity', () => {
     fold = applyEvent(fold, event('assistant/chunk', { chunk: { type: 'text-delta', index: 1, text: 'answer' } }, 4), scratch)
     const renderId = fold.live?.renderId
     expect(renderId).toBe(1)
-    fold = applyEvent(fold, event(type, { message: { id: 'assistant-id', role: 'assistant', content: [{ type: 'text', text: 'answer' }] } }, 6), scratch)
+    const stream = [
+      { type: 'chunk', time: 3, chunk: { type: 'reasoning-delta', index: 0, text: 'thinking' } },
+      { type: 'chunk', time: 4, chunk: { type: 'text-delta', index: 1, text: 'answer' } },
+    ]
+    fold = applyEvent(fold, event(type, { stream, message: { id: 'assistant-id', role: 'assistant', content: [{ type: 'text', text: 'answer' }] } }, 6), scratch)
     expect(fold.live).toBeNull()
     expect(fold.nodes.filter(node => node.kind === 'assistant' || node.kind === 'think').map(node => [node.id, node.renderId])).toEqual([[6, 1], [6, 1]])
   })
   it('starts a distinct identity when retry streaming follows a settled failed attempt', () => {
     const scratch = createScratch()
     let fold = applyEvent(initialState(), event('assistant/chunk', { chunk: { type: 'text-delta', index: 0, text: 'partial' } }, 3), scratch)
-    fold = applyEvent(fold, event('assistant/attempt', {}, 4), scratch)
+    fold = applyEvent(fold, event('assistant/attempt', { turn: 1, step: 1, stream: [{ type: 'chunk', time: 3, chunk: { type: 'text-delta', index: 0, text: 'partial' } }] }, 4), scratch)
     fold = applyEvent(fold, event('assistant/chunk', { chunk: { type: 'text-delta', index: 0, text: 'retry' } }, 7), scratch)
     expect(fold.live?.renderId).toBe(7)
     expect(fold.nodes[0]).toMatchObject({ id: 4, renderId: 3, interrupted: true })

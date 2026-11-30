@@ -30,12 +30,12 @@ if (existsSync(profile)) {
       throw new Error('Existing source profile has no valid source link; refusing to modify it.')
     }
     let owned = false
-    try { owned = realpathSync(link) === realpathSync(bundle) } catch { /* dangling links are not ownership proof */ }
+    try { owned = realpathSync(link) === realpathSync(bundle) } catch (error) { if (error?.code !== 'ENOENT') throw error }
     if (!owned) throw new Error('Existing source profile belongs to another checkout or has a dangling link; refusing to modify it.')
   }
 }
 const hostPackage = require.resolve('@deepseek-ai/dsh/package.json')
-if (JSON.parse(readFileSync(hostPackage, 'utf8')).version !== '0.2.1-rc.2') throw new Error('Source entry requires pinned official Harness rc.2.')
+if (JSON.parse(readFileSync(hostPackage, 'utf8')).version !== '0.2.3-alpha.3') throw new Error('Source entry requires pinned official Harness 0.2.3-alpha.3.')
 const build = spawnSync(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['build'], { cwd: root, stdio: 'inherit' })
 if (build.status !== 0) process.exit(build.status ?? 1)
 // Development-only bundle metadata points directly at the freshly compiled

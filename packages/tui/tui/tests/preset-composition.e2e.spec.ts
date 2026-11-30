@@ -13,7 +13,7 @@ import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import type { JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import { ToolCallId, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { foldRequestHeader, SessionId } from '@deepseek-ai/dsh-session'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { WorkflowRunId } from '@deepseek-ai/dsh-workflow'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
@@ -43,7 +43,7 @@ function commandNames(ctx: Context, agent: Agent): string[] {
 }
 
 function toolNames(ctx: Context, agent: Agent): string[] {
-  return ctx.tools.schemas(agent).map(tool => tool.name).sort()
+  return ctx.tools.getAll(agent).map(tool => tool.name).sort()
 }
 
 function appendCompletedTurn(agent: Agent, turn = 1): void {
@@ -86,6 +86,9 @@ async function bootTuiComposition(home: string): Promise<Context> {
     ...loadOverlayPatches('dsh-tui-preset-test', tuiPatch),
     ...presetFiles.flatMap(filename => loadOverlayPatches('dsh-tui-preset-test', filename)),
     { id: 'tui', disabled: true },
+    { id: 'mcp-manager', config: { servers: {
+      handbook: { enabled: false, transport: 'stdio', command: 'node', toolLoading: 'on-demand' },
+    } } },
     { id: 'settings', config: { path: settingsFile, watch: false } },
     { id: 'session-persistence-jsonl', config: { root: join(home, 'sessions') } },
     { id: 'storage-json', config: { root: join(home, 'storages') } },
@@ -138,6 +141,11 @@ describe('shipped TUI preset composition', () => {
   afterAll(async () => {
     await ctx?.fiber.dispose()
     if (home !== undefined) await rm(home, { recursive: true, force: true })
+  })
+
+  it('reads the official keyed MCP server configuration without starting a disabled server', () => {
+    expect(ctx.mcpManager.list()).toEqual([{ name: 'handbook', configured: true, status: { state: 'disabled' } }])
+    expect(ctx.tools.getAll().filter(tool => tool.name.startsWith('mcp__handbook__'))).toEqual([])
   })
 
   it('resolves the configured default before creation and records the mounted id in the header', async () => {
@@ -208,10 +216,9 @@ describe('shipped TUI preset composition', () => {
       expect(recordedPreset(created.agent.session.header, created.agent.session.snapshotEvents())).toBe('minimal')
       const minimalAssembly = await ctx.systemPrompt.assemble({ scope: created.agent })
       expect(minimalAssembly.sections).toEqual([
-        { name: 'deployment:persona-prefix', text: 'You are a helpful software engineer assistant.' },
+        { name: 'deployment:persona-prefix', text: 'You are a helpful software engineer assistant.', complete: true, order: 0 },
       ])
-      // Exact alpha.3 public minimal.patch.yml adds read_image; base supplies working_directory.
-      expect(minimalAssembly.tools.map(tool => tool.name)).toEqual([process.platform === 'win32' ? 'pwsh' : 'bash', 'read_image', 'working_directory'])
+      expect(minimalAssembly.tools.map(tool => tool.name)).toEqual([process.platform === 'win32' ? 'pwsh' : 'bash', 'read_image'])
 
       const standard = await ctx.agentPresets.recompose(created.agent.ctx, 'standard')
       created.agent.session.append('agent-preset/selected', { agentPreset: standard.id })
@@ -221,7 +228,7 @@ describe('shipped TUI preset composition', () => {
       expect(await skillNames(ctx, created.agent, workspace)).toContain(localSkill)
       expect(ctx.agentPresets.composedPreset(created.agent.ctx)).toBe('standard')
       expect(recordedPreset(created.agent.session.header, created.agent.session.snapshotEvents())).toBe('standard')
-      expect(toolNames(ctx, created.agent)).toEqual(expect.arrayContaining([process.platform === 'win32' ? 'pwsh' : 'bash', 'read', 'skill', 'write']))
+      expect(toolNames(ctx, created.agent)).toEqual(expect.arrayContaining([process.platform === 'win32' ? 'pwsh' : 'bash', 'read', 'skill', 'write', 'apply_patch']))
     } finally {
       await created.handle.dispose()
     }
@@ -235,11 +242,10 @@ describe('shipped TUI preset composition', () => {
       expect(codeAssembly.tools.map(tool => tool.name)).toEqual(['run_code'])
 
       await ctx.agentPresets.recompose(created.agent.ctx, 'cordis')
-      // Exact alpha.3 tool-cordis exports only these two read-only tools.
       expect(toolNames(ctx, created.agent).filter(name => name.startsWith('cordis_'))).toEqual([
-        'cordis_inspect_list', 'cordis_inspect_query',
+        'cordis_inspect',
       ])
-      expect(await skillNames(ctx, created.agent, workspace)).toContain('editing-cordis-compositions')
+      expect(await skillNames(ctx, created.agent, workspace)).toContain('dsh-doc')
     } finally {
       await created.handle.dispose()
     }
@@ -454,11 +460,11 @@ describe('shipped TUI preset composition', () => {
     let current: Awaited<ReturnType<typeof createTuiAgent>> | undefined
     let resumed: Awaited<ReturnType<typeof prepareTuiResume>> | undefined
     try {
-      target.ref.current = {
+      target.agent.model.select({
         provider: 'resume-route-a',
         model: 'model-a',
         reasoningEffort: ReasoningEffortId('high'),
-      }
+      })
       target.agent.followup(createUserMessage({
         content: [{ type: 'text', text: 'record target route' }],
         source: { kind: 'user' },
@@ -472,11 +478,11 @@ describe('shipped TUI preset composition', () => {
       await target.handle.dispose()
 
       current = await createTuiAgent(ctx, workspace, 'minimal')
-      current.ref.current = {
+      current.agent.model.select({
         provider: 'resume-route-b',
         model: 'model-b',
         reasoningEffort: ReasoningEffortId('low'),
-      }
+      })
       const snapshot = await readTuiSession(ctx.sessionQuery, targetId)
       resumed = await prepareTuiResume(
         ctx,
@@ -488,7 +494,7 @@ describe('shipped TUI preset composition', () => {
         provider: 'resume-route-a', model: 'model-a', reasoningEffort: ReasoningEffortId('high'),
       })
       expect(resumed.reasoning).toEqual({ effort: 'high', levels: ['low', 'high'] })
-      expect(current.ref.current).toEqual({
+      expect(current.agent.model.current()).toEqual({
         provider: 'resume-route-b', model: 'model-b', reasoningEffort: ReasoningEffortId('low'),
       })
 
@@ -541,10 +547,10 @@ describe('shipped TUI preset composition', () => {
     const adapter = new MockAdapter([textResponse('record route before retirement')])
     const offAdapter = ctx.llm.registerAdapter(['resume-retired-route'], adapter)
     const target = await createTuiAgent(ctx, workspace, 'standard')
-    target.ref.current = {
+    target.agent.model.select({
       provider: 'resume-retired-route',
       model: 'retired-model',
-    }
+    })
     target.agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'record the route that will retire' }],
       source: { kind: 'user' },
@@ -555,7 +561,7 @@ describe('shipped TUI preset composition', () => {
     offAdapter()
 
     const current = await createTuiAgent(ctx, workspace, 'minimal')
-    const currentSelection = { ...current.ref.current }
+    const currentSelection = { ...current.agent.model.current() }
     try {
       const snapshot = await readTuiSession(ctx.sessionQuery, targetId)
       await expect(prepareTuiResume(
@@ -566,7 +572,7 @@ describe('shipped TUI preset composition', () => {
       )).rejects.toThrow(/resume-retired-route|adapter/ui)
       expect(ctx.agents.get(current.agent.id)).toBe(current.agent)
       expect(ctx.agents.get(targetId)).toBeUndefined()
-      expect(current.ref.current).toEqual(currentSelection)
+      expect(current.agent.model.current()).toEqual(currentSelection)
       expect(ctx.agentPresets.composedPreset(current.agent.ctx)).toBe('minimal')
     } finally {
       await current.handle.dispose()
@@ -596,7 +602,7 @@ describe('shipped TUI preset composition', () => {
         fallback,
       )
       expect(resumed.selection).toEqual(fallback)
-      expect(resumed.ref.current).toEqual(fallback)
+      expect(resumed.handle.agent.model.current()).toEqual(fallback)
       expect(resumed.handle.agent.options).toMatchObject(fallback)
     } finally {
       await resumed?.handle.dispose()
@@ -669,9 +675,7 @@ describe('shipped TUI preset composition', () => {
     const deliveredSessions = new Set<Session>()
     let currentProjection = createWorkflowProjection()
     const offStarts = ctx.on('workflow/start', (info) => { globalStarts.push(String(info.id)) })
-    const offDispatch = ctx.on('internal/dispatch', (_mode, eventName, args) => {
-      if (eventName !== 'session/event') return
-      const [source, event] = args as unknown as [Session, SessionEvent]
+    const offDispatch = ctx.on('session/event', (source, event) => {
       deliveredSessions.add(source)
       const next = projectWorkflowSessionDelivery(
         agentA.agent.session,
@@ -682,16 +686,18 @@ describe('shipped TUI preset composition', () => {
       if (next !== null) currentProjection = next
     }, { global: true })
     try {
-      const execute = (agent: Agent, name: string, callId: string) => ctx.tools.execute({
-        signal: new AbortController().signal,
-        callId: ToolCallId(callId),
-        name: 'workflow',
-        arguments: {
-          script: 'return 1',
-          meta: { name, description: `${name} isolation proof` },
-        },
-        agent,
-      })
+      const execute = async (agent: Agent, name: string, callId: string) => {
+        const batch = await ctx.tools.execute({
+          agent,
+          signal: new AbortController().signal,
+          calls: [{
+            type: 'tool-call', id: ToolCallId(callId), name: 'workflow',
+            arguments: JSON.stringify({ script: 'return 1', meta: { name, description: `${name} isolation proof` } }),
+          }],
+        })
+        expect(batch.results).toHaveLength(1)
+        return batch.results[0]!.result
+      }
       const [resultA, resultB] = await Promise.all([
         execute(agentA.agent, 'current-workflow', 'tui-workflow-current'),
         execute(agentB.agent, 'foreign-workflow', 'tui-workflow-foreign'),
@@ -883,5 +889,72 @@ describe('shipped TUI preset composition', () => {
     } finally {
       await resumed.dispose()
     }
+  })
+
+  describe('preset selection boundaries', () => {
+    let created: Awaited<ReturnType<typeof createTuiAgent>>
+    beforeAll(async () => { created = await createTuiAgent(ctx, workspace, 'standard') })
+    afterAll(async () => { await created.handle.dispose() })
+
+    it('asks the roster to resolve its configured default', async () => {
+      const resolve = vi.spyOn(ctx.agentPresets, 'resolve').mockResolvedValueOnce({ id: 'fixture-default' })
+      try {
+        const result = await resolveTuiPreset(ctx)
+        expect(resolve).toHaveBeenCalledWith(undefined)
+        expect(result).toMatchObject({ kind: 'preset', id: 'fixture-default' })
+      } finally { resolve.mockRestore() }
+    })
+
+    function setup() {
+      const select = vi.fn(async (_agent: Agent, id: string) => id)
+      const saveDefault = vi.fn(async () => {})
+      const options = {
+        registry: { resolve: vi.fn(async () => ({ id: 'minimal' })), select },
+        agent: created.agent,
+        id: 'minimal', isCurrent: () => true, isBusy: () => false, isLocked: () => false, saveDefault,
+      } satisfies Parameters<typeof applyTuiPreset>[0]
+      return { options, select, saveDefault }
+    }
+    it('switches a blank session through select and saves the future default', async () => {
+      const { options, select, saveDefault } = setup()
+      await expect(applyTuiPreset(options)).resolves.toBe('switched')
+      expect(select).toHaveBeenCalledExactlyOnceWith(options.agent, 'minimal')
+      expect(saveDefault).toHaveBeenCalledExactlyOnceWith('minimal')
+    })
+    it('only saves the default for an already started session', async () => {
+      const { options, select, saveDefault } = setup()
+      options.isLocked = () => true
+      await expect(applyTuiPreset(options)).resolves.toBe('saved-default')
+      expect(select).not.toHaveBeenCalled()
+      expect(saveDefault).toHaveBeenCalledWith('minimal')
+    })
+    it.each(['busy', 'stale'])('rejects %s before mutation', async kind => {
+      const { options, select, saveDefault } = setup()
+      options.isBusy = () => kind === 'busy'
+      options.isCurrent = () => kind !== 'stale'
+      await expect(applyTuiPreset(options)).rejects.toThrow()
+      expect(select).not.toHaveBeenCalled()
+      expect(saveDefault).not.toHaveBeenCalled()
+    })
+    it('checks ownership again after asynchronous resolution', async () => {
+      const { options, select, saveDefault } = setup()
+      let current = true
+      options.isCurrent = () => current
+      options.registry.resolve = vi.fn(async () => { current = false; return { id: 'minimal' } })
+      await expect(applyTuiPreset(options)).rejects.toThrow('Session changed')
+      expect(select).not.toHaveBeenCalled()
+      expect(saveDefault).not.toHaveBeenCalled()
+    })
+    it('does not save a default when official selection fails', async () => {
+      const { options, select, saveDefault } = setup()
+      select.mockRejectedValueOnce(new Error('host rejected'))
+      await expect(applyTuiPreset(options)).rejects.toThrow('host rejected')
+      expect(saveDefault).not.toHaveBeenCalled()
+    })
+    it('reports partial success truthfully if persistence fails', async () => {
+      const { options, saveDefault } = setup()
+      saveDefault.mockRejectedValueOnce(new Error('read only'))
+      await expect(applyTuiPreset(options)).rejects.toThrow('Preset applied, but default was not saved')
+    })
   })
 })

@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { Agent, AgentHandle, ModelSelection, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { recordedPreset, resolveTuiPreset } from './preset-lifecycle'
@@ -50,7 +50,6 @@ export interface ForkArtifactInput {
  */
 export async function createForkAgent(ctx: Context, input: ForkAgentInput): Promise<AgentHandle> {
   const preset = await resolveTuiPreset(ctx, input.presetId)
-  const ref: ModelSelectionRef = { current: { ...input.selection }, assembled: undefined }
   return ctx.agents.create({
     sessionId: SessionId(`session-${randomUUID()}`),
     seed: input.seed,
@@ -67,7 +66,7 @@ export async function createForkAgent(ctx: Context, input: ForkAgentInput): Prom
       ...(input.selection.reasoningEffort === undefined ? {} : { reasoningEffort: input.selection.reasoningEffort }),
     },
     setup: async (agentCtx) => {
-      installModelSelection(agentCtx, ref)
+      installModelSelection(agentCtx)
       if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)
     },
   })

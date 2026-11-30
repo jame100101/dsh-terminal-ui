@@ -19,7 +19,7 @@ describe('tool presentation fallback', () => {
   it('keeps the command label after settled arguments are released and during replay', () => {
     const events = [
       { type: 'tool/call', seq: 1, time: 1, data: { callId: 'a', name: 'bash', arguments: '{"command":"uname -a"}' } },
-      { type: 'tool/result', seq: 2, time: 2, data: { message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'a', content: [{ type: 'text', text: 'Darwin' }] }] } } },
+      { type: 'tool/result', seq: 2, time: 2, data: { message: { role: 'tool', toolCallId: 'a', content: [{ type: 'text', text: 'Darwin' }] } } },
     ] as SessionEvent[]
     const { fold: state } = foldFromLog(events)
     expect(state.nodes[0]).toMatchObject({ name: 'bash', displayTitle: 'Bash(uname -a)', status: 'done' })

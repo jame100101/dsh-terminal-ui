@@ -58,7 +58,7 @@ describe('official human child continuation', () => {
     const parent = await createTuiAgent(ctx, workspace)
     const stranger = await createTuiAgent(ctx, workspace)
     const activation = await ctx.subagents.startActivation({ provider: 'spawn', label: 'continuable child', delivery: 'caller', signal: new AbortController().signal,
-      request: { parent: parent.agent, agentPreset: 'minimal', prompt: [{ type: 'text', text: 'initial task' }], agentOptions: { provider: 'child-prompt-test', model: 'fixture' } } })
+      parent: parent.agent, agentPreset: 'minimal', prompt: [{ type: 'text', text: 'initial task' }], agentOptions: { provider: 'child-prompt-test', model: 'fixture' } })
     try {
       await activation.result
       await expect(sendChildPrompt(ctx.subagents, stranger.agent.id, activation.childId, 'foreign input', 'queue', new AbortController().signal)).rejects.toThrow()

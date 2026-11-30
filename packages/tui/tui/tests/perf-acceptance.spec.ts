@@ -41,6 +41,7 @@ function turnLog(turns: number, body: string): SessionEvent[] {
     }, seq))
     seq += 1
     events.push(event('assistant/message', {
+      stream: [],
       turn,
       step: 1,
       message: { id: `a${turn}`, role: 'assistant', content: [text(body)], source: { kind: 'model' } },

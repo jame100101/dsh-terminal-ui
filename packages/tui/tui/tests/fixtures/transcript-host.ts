@@ -32,14 +32,14 @@ const ctx = await boot('pipe-probe', config, [
   { id: 'session-telemetry-otel', disabled: true },
 ], async root => {
   root.provide('profileContext')
-  root.set('profileContext', { name: 'fixture', dir: home, patchPath: join(home, 'cordis.patch.yml'), installAnchor: anchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlays: [], telemetryDisabledEnv: '1' })
+  root.set('profileContext', { name: 'fixture', dir: home, patchPath: join(home, 'cordis.patch.yml'), installAnchor: anchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlayPaths: [], telemetryDisabledEnv: '1' })
   await root.plugin(PluginPackages, { resolution })
   provideCmdline(root, { args: process.argv.slice(2), exit: code => done.resolve(code ?? 0) })
 }, pathToFileURL(anchor).href)
 // Test transport only. Official boot, agent loop, tools, persistence and TUI remain real.
 async function gate(name: string, signal?: AbortSignal): Promise<void> {
   while (!signal?.aborted) {
-    try { await access(join(home, name)); return } catch { /* Wait for the capture driver, never synthesize success. */ }
+    try { await access(join(home, name)); return } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   throw new Error('Preview cancelled')

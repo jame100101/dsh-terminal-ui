@@ -9,7 +9,7 @@ import { currentAppearance, type AppearanceId } from './theme'
 import { runExternalEditor } from './external-editor'
 import { executeImageCommand } from './controller/command-images'
 import { sendChildPrompt } from './controller/child-prompt'
-import { PluginUpdateController, type BundleManager } from './controller/plugin-updates'
+import { PluginUpdateController } from './controller/plugin-updates'
 import { SourceInspectionCache, readSessionSource, readToolSource, pageToolSource, exportToolSource, type ToolSourceDocument } from './source-query'
 import { DraftImageRegistry } from './draft-images'
 import { redactDisplayText, redactDisplayValue } from './display-redaction'
@@ -35,17 +35,17 @@ import { readTuiSession } from './session-read'
 
 import { readPermissionPresets, selectPermissionPreset, setPermissionDefault } from './harness/permission-presets'
 import { CompletionNotification, completionSequence } from './completion-notification'
-import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent, AgentHandle, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-settings'
 import type { Volatile } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-mcp-manager'
 import type {} from '@deepseek-ai/dsh-credentials'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -90,7 +90,7 @@ import type {} from '@deepseek-ai/dsh-session-reference'
 import { formatSessionReferenceMention } from '@deepseek-ai/dsh-session-reference'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
-import { MessageId, ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
+import { MessageId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import {
   anchorRetry, applyEvent, createScratch, decodeToolResult, foldFromLogYielding,
   initialState, rememberToolCallCard,
@@ -112,30 +112,13 @@ import { createUiPublishScheduler, shouldCoalesceSessionEvent, shouldPublishCoal
 import { selectPanelSnapshot } from './publish-snapshot'
 import { buildTuiStartupProgram, parseTuiStartupIntent } from './startup-args'
 import type { StartupIntent } from './startup-args'
-import {
-  createForkArtifact,
-  createTuiAgent,
-  applyTuiPreset,
-  createWorkflowProjection,
-  EXIT_FAILURE,
-  EXIT_OK,
-  EXIT_USAGE,
-  foldWorkflowSessionEvents,
-  lastTurnNumber,
-  mapTurnEndToExitCode,
-  prepareTuiResume,
-  projectJobsRows,
-  projectWorkflowSessionDelivery,
-  recordedPreset,
-  replayTuiResumeOrDispose,
-  resolveContinueSession,
-  resolveResumeTarget,
-  resolveTuiReasoning,
-  SessionPresetQueue,
-  subscribeVisibleJobs,
-  turnEndReasonAfter,
-} from './harness'
-import type { ResumeCandidate, ResumeResolution } from './harness'
+import { createForkArtifact } from './fork-lifecycle'
+import { applyTuiPreset, createTuiAgent, recordedPreset, SessionPresetQueue } from './preset-lifecycle'
+import { createWorkflowProjection, foldWorkflowSessionEvents, projectWorkflowSessionDelivery } from './workflow-projection'
+import { projectJobsRows, subscribeVisibleJobs } from './jobs-projection'
+import { prepareTuiResume, replayTuiResumeOrDispose, resolveTuiReasoning } from './resume-lifecycle'
+import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE, lastTurnNumber, mapTurnEndToExitCode, resolveContinueSession, resolveResumeTarget, turnEndReasonAfter,
+  type ResumeCandidate, type ResumeResolution } from './startup'
 import { SessionRecencyStore } from './session-recency'
 import { ProjectionSidecarStore, foldIsIdle, projectionCheckpointIsComplete } from './projection-sidecar'
 import {
@@ -282,8 +265,6 @@ interface Surface {
   version: number
   busy: boolean
   agent: Agent
-  selection: ModelSelectionRef
-  currentModel: string
   commands: CommandEntry[]
   skills: SkillEntry[]
   models: ModelEntry[]
@@ -328,17 +309,11 @@ async function loadSkillEntries(ctx: Context, surface: Surface): Promise<SkillEn
   }))
 }
 
-/**
- * Read the Web-parity context occupancy for one session from the
- * token-meter's `contextPressure` projection: `projectedTokens` over the
- * newest known `contextWindow`. The projection answers for the NEXT request
- * — a compaction's surface replacement shrinks the running surface total
- * immediately, so the value drops live, exactly like the Web strip. Null
- * when the projection service (or the token-meter unit) is absent.
- * @param ctx - plugin context carrying the optional registry.
- * @param session - the surface agent's session.
- * @returns the occupancy pair, or null when unavailable.
- */
+function reportHostError(ctx: Context, operation: string, error: unknown): void {
+  ctx.logger.warn(`tui: ${operation}: ${redactDisplayText(error instanceof Error ? error.message : String(error))}`)
+}
+
+// The projection describes the next request, including a freshly compacted surface.
 function readOccupancy(ctx: Context, session: Session): { projectedTokens: number; contextWindow: number } | null {
   const projections = ctx.get('sessionProjections') as SessionProjectionRegistry | undefined
   if (projections === undefined) return null
@@ -352,19 +327,32 @@ function readOccupancy(ctx: Context, session: Session): { projectedTokens: numbe
   }
 }
 
+/** Nested PTC bindings are absent from the agent's root tool list. Their recorded file hunks survive replay. */
+function recordedDiffCard(result: ToolResult) {
+  const meta = result.meta
+  if (result.isError || !meta || typeof meta !== 'object' || !('diffs' in meta) || !Array.isArray(meta.diffs)) return null
+  const diffs: { path: string; oldText: string | null; newText: string }[] = []
+  for (const file of meta.diffs) {
+    if (!file || typeof file !== 'object' || !('path' in file) || typeof file.path !== 'string'
+      || !('newText' in file) || typeof file.newText !== 'string'
+      || !('oldText' in file) || (file.oldText !== null && typeof file.oldText !== 'string')) return null
+    diffs.push({ path: file.path, oldText: file.oldText, newText: file.newText })
+  }
+  return diffs.length ? { card: 'diff' as const, diffs } : null
+}
+
 /**
  * Attach the tool's presentCall/presentResult card to the folded tool row.
  * `tool/call` runs after `applyEvent` (the new running row is last).
  * `tool/result` runs before `applyEvent` so `presentResult` can still read
  * `args` on the running row; `applyEvent` then drops `args` and the call view.
  */
-function enrichToolCards(ctx: Context, event: SessionEvent, fold: FoldState): void {
-  const tools = ctx.get('tools')
-  if (tools === undefined) return
+function enrichToolCards(agent: Agent, event: SessionEvent, fold: FoldState): void {
+  const tools = agent.ctx.tools
   if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
     const node = fold.nodes[fold.nodes.length - 1]
     if (node === undefined || node.kind !== 'tool') return
-    const definition = tools.get(event.data.name)
+    const definition = tools.get(event.data.name, agent)
     if (definition !== undefined && definition.presentCall !== undefined) {
       try {
         const presented = redactDisplayValue(definition.presentCall(node.args) ?? null)
@@ -378,11 +366,10 @@ function enrichToolCards(ctx: Context, event: SessionEvent, fold: FoldState): vo
     }
     return
   }
-  let callId = ''
-  let result: ToolResult | undefined
+  let callId: string
+  let result: ToolResult
   if (event.type === 'tool/result') {
     const decoded = decodeToolResult(event)
-    if (decoded === null) return
     callId = decoded.callId
     result = {
       content: decoded.content,
@@ -391,7 +378,7 @@ function enrichToolCards(ctx: Context, event: SessionEvent, fold: FoldState): vo
     }
   } else if (event.type === 'tool/ptc-dispatch') {
     callId = String(event.data.subCallId)
-    result = { content: event.data.content, isError: event.data.isError }
+    result = { content: event.data.content, isError: event.data.isError, ...(event.data.meta === undefined ? {} : { meta: event.data.meta }) }
   } else {
     return
   }
@@ -399,9 +386,11 @@ function enrichToolCards(ctx: Context, event: SessionEvent, fold: FoldState): vo
   for (let index = fold.nodes.length - 1; index >= 0; index--) {
     const node = fold.nodes[index]
     if (node === undefined || node.kind !== 'tool' || node.status !== 'running') continue
-    if (callId !== '' && node.callId !== callId) continue
-    const definition = tools.get(node.name)
-    if (definition !== undefined && definition.presentResult !== undefined && result !== undefined) {
+    if (node.callId !== callId) continue
+    const definition = tools.get(node.name, agent)
+    if (definition?.presentResult === undefined) {
+      node.resultCard = compactResultCard(redactDisplayValue(recordedDiffCard(result)))
+    } else {
       try {
         node.resultCard = compactResultCard(redactDisplayValue(definition.presentResult(node.args, result) ?? null))
       } catch {
@@ -414,19 +403,11 @@ function enrichToolCards(ctx: Context, event: SessionEvent, fold: FoldState): vo
 
 /** Read pending inbox previews for the queue dock (best-effort projection). */
 function queuedEntries(agent: Agent): { text: string; steer: boolean }[] {
-  const inbox = agent.inbox as unknown as {
-    nextTurn?: readonly { content?: readonly { type?: string; text?: string }[] }[]
-    nextStep?: readonly { content?: readonly { type?: string; text?: string }[] }[]
-  }
-  const textOf = (message: { content?: readonly { type?: string; text?: string }[] } | undefined): string =>
-    (message?.content ?? [])
-      .filter(block => block.type === 'text')
-      .map(block => block.text ?? '')
-      .join('')
-      .slice(0, 60)
+  const textOf = (message: (typeof agent.inbox.nextTurn)[number]): string =>
+    message.content.filter(block => block.type === 'text').map(block => block.text).join('').slice(0, 60)
   return [
-    ...(inbox.nextStep ?? []).map(message => ({ text: textOf(message), steer: true })),
-    ...(inbox.nextTurn ?? []).map(message => ({ text: textOf(message), steer: false })),
+    ...agent.inbox.nextStep.map(message => ({ text: textOf(message), steer: true })),
+    ...agent.inbox.nextTurn.map(message => ({ text: textOf(message), steer: false })),
   ]
 }
 
@@ -469,7 +450,7 @@ async function loadSettingsData(
       credentialRows.push({ ref, configured: false, writable: false })
     }
   }
-  const general = tuiScope.get() as GeneralSettings
+  const general = tuiScope.get()
   const inspect = ctx.get('cordisInspect') as { list(): readonly unknown[] } | undefined
   // The preset roster is optional (the tui profile mounts it; a bare profile
   // does not): the presets page degrades to its empty placeholder when the
@@ -486,22 +467,27 @@ async function loadSettingsData(
         ...(preset.trust === undefined ? {} : { trust: preset.trust }),
         ...(preset.broken === undefined ? {} : { broken: preset.broken }),
       }))
-    } catch {
-      // A roster read racing a preset edit must not blank the whole page.
-    }
+    } catch (error) { reportHostError(ctx, 'read agent presets', error) }
   }
   const ptc = surface.agent.ctx.get('ptcRuntime') as unknown
   const ptcEntry = loaderEntries.find(entry => entry.options.id === 'ptc-runtime'
     && entry.options.name === '@deepseek-ai/dsh-ptc-runtime-node')
-  const ptcValue = descriptors.find(descriptor => descriptor.ns === 'ptc-runtime')?.value as { executionMode?: unknown } | undefined
+  const ptcValue = descriptors.find(descriptor => descriptor.ns === 'ptc-runtime')?.value as { executionMode?: unknown; scriptPersistence?: unknown } | undefined
   const executionMode = ptcEntry === undefined ? undefined : ptcValue?.executionMode
-  const pluginManager = ctx.get('pluginManager') as { listBundles(): Promise<NonNullable<SettingsData['bundles']>> } | undefined
+  const pluginManager = ctx.get('pluginManager')
   let bundles: SettingsData['bundles']
-  try { bundles = await pluginManager?.listBundles() } catch { /* An inventory read racing teardown is unknown. */ }
-  // schemas() deep-clones definitions; do it once per refresh, not per server.
-  const mcpToolNames = ctx.tools.schemas(surface.agent).map(tool => tool.name).filter(tool => tool.startsWith('mcp__'))
+  try {
+    bundles = (await pluginManager?.listBundles())?.map(({ name, version, installed, enabled, availability, removable, official, readOnlyReason, update, rows }) => ({
+      name, installed, enabled, availability, removable, official, rows: rows.map(({ moduleName }) => ({ moduleName })),
+      ...(version === undefined ? {} : { version }),
+      ...(readOnlyReason === undefined ? {} : { readOnlyReason }),
+      ...(update === undefined ? {} : { update }),
+    }))
+  } catch (error) { reportHostError(ctx, 'read plugin inventory', error) }
+  const mcpToolNames = surface.agent.ctx.tools.getAll(surface.agent).map(tool => tool.name).filter(tool => tool.startsWith('mcp__'))
   return {
     general,
+    managedMcp: ctx.get('mcpManager')?.list().map(({ name, status }) => ({ name, state: status.state })) ?? [],
     mcp: loaderEntries.filter(entry => entry.options.name === '@deepseek-ai/dsh-mcp-client' && isProfilePatchEntry(entry)).map(entry => {
       const value = entry.options.config as { serverName?: unknown; transport?: unknown } | undefined
       const server = typeof value?.serverName === 'string' ? value.serverName : entry.options.id
@@ -509,7 +495,8 @@ async function loadSettingsData(
       return { id: entry.options.id, server, transport: typeof value?.transport === 'string' ? value.transport : 'unknown', tools: tools.slice(0, 200), toolCount: tools.length }
     }),
     ptc: { available: ptc !== undefined,
-      ...(executionMode === 'per-call' || executionMode === 'persistent-in-memory' ? { executionMode } : {}),
+      ...(executionMode === 'per-call' || executionMode === 'persistent-in-memory' || executionMode === 'vm-script' ? { executionMode } : {}),
+      ...(executionMode === 'vm-script' ? { scriptPersistence: ptcValue?.scriptPersistence === true } : {}),
     },
     ...(bundles === undefined ? {} : { bundles }),
     models: {
@@ -544,7 +531,7 @@ async function loadSettingsData(
         }
       }),
     configs: Object.fromEntries(
-      descriptors.map(descriptor => [descriptor.ns, loaderEntries.some(entry => entry.options.id === descriptor.ns && entry.options.name === '@deepseek-ai/dsh-mcp-client') ? [] : collectPluginFields(descriptor.schema, descriptor.value, general.locale)]),
+      descriptors.map(descriptor => [descriptor.ns, loaderEntries.some(entry => entry.options.id === descriptor.ns && ['@deepseek-ai/dsh-mcp-client', '@deepseek-ai/dsh-mcp-manager'].includes(entry.options.name)) ? [] : collectPluginFields(descriptor.schema, descriptor.value, general.locale)]),
     ),
     inventory: {
       namespaces: descriptors.map(descriptor => ({
@@ -595,7 +582,7 @@ async function subagentRows(ctx: Context, rootSessionId: SessionId): Promise<Sub
         try {
           const cut = await readTuiSession(ctx.sessionQuery, SessionId(entry.id))
           preset = recordedPreset(cut.session, cut.events)
-        } catch { /* Missing or remote sessions remain unknown, never inherit the parent's preset. */ }
+        } catch (error) { reportHostError(ctx, 'read child session preset', error) }
       }
       return {
         id: entry.id, label: entry.mode === 'continuable' ? entry.label : (entry.label ?? entry.id),
@@ -603,24 +590,12 @@ async function subagentRows(ctx: Context, rootSessionId: SessionId): Promise<Sub
         ...(preset === undefined ? {} : { preset }),
       }
     }))
-  } catch {
-    // A listing racing teardown must not blank the panel.
+  } catch (error) {
+    reportHostError(ctx, 'list child agents', error)
     return []
   }
 }
 
-/**
- * Subscribe the fold and busy status to the Cordis event world through the
- * same raw `internal/dispatch` global channel the invariant companions use,
- * refresh the settings pages on settings/credential commits, and fold durable
- * workflow session events into /workflows rows.
- * @param ctx - plugin context.
- * @param store - the UI store to publish into.
- * @param surface - mutable surface facts.
- * @param refreshSettings - reloads and publishes the /settings page data.
- * @param foldSidecar - TUI fold projection sidecar.
- * @returns the disposer.
- */
 function subscribe(
   ctx: Context,
   store: TuiStore,
@@ -632,6 +607,7 @@ function subscribe(
 ): () => void {
   const publish = (reusePanels = false): void => {
     const previous = store.getSnapshot()
+    const route = surface.agent.model.current() ?? ctx.agentDefaultModel.currentSelection()
     surface.version += 1
     const panels = selectPanelSnapshot(previous, reusePanels, () => ({
       commands: surface.commands,
@@ -640,7 +616,7 @@ function subscribe(
       sessions: ctx.agents.list().map((agent): SessionEntry => ({
         id: agent.id,
         resident: isResident(agent),
-        model: agent.options.model ?? '',
+        model: agent.model.current()?.model ?? '',
         status: agent.status,
       })),
       queued: queuedEntries(surface.agent),
@@ -666,8 +642,8 @@ function subscribe(
       stats: surface.fold.stats,
       live: surface.fold.live,
       busy: surface.busy || surface.agent.status === 'running',
-      provider: (surface.selection.current ?? ctx.agentDefaultModel.currentSelection()).provider,
-      model: surface.currentModel,
+      provider: route.provider,
+      model: route.model,
       sessionId: surface.agent.id,
       cwd: surface.cwd,
       pendingApproval: surface.pendingApproval,
@@ -686,78 +662,64 @@ function subscribe(
   const completion = new CompletionNotification()
   if (surface.agent.status === 'running') completion.start()
   const uiPublish = createUiPublishScheduler(() => { publish(true) })
-  const off = ctx.on('internal/dispatch', (_mode, eventName, args) => {
-    if (eventName === 'permission-presets/catalog-changed') { publish(); return }
-    if (eventName === 'agent/assistant-stream') {
-      const payload = (args as unknown[])[0] as { agent: Agent; frame: AssistantStreamFrame }
-      if (payload.agent !== surface.agent) return
-      const frame = payload.frame
-      if (frame.type === 'chunk') {
-        surface.fold = applyEvent(surface.fold, { type: 'assistant/chunk', seq: -1, time: frame.time, data: { chunk: frame.chunk } }, surface.scratch)
-        uiPublish.request(false)
-      } else if (frame.type === 'start' || frame.outcome.kind === 'abandoned') {
-        surface.fold = { ...surface.fold, live: null }
-        uiPublish.dispose()
-        publish()
-      }
-      return
-    }
-    if (eventName === 'session/event') {
-      // Only the surface's own session feeds the fold: a foreign agent's
-      // events (a leaked lifecycle or a fork racing a switch) must never
-      // scramble the visible transcript or collide on node ids.
-      const session = (args as unknown[])[0] as Session | undefined
-      if (session !== surface.agent.session) return
-      const event = (args as unknown[])[1] as SessionEvent
-      if (event.type === 'turn/start') completion.start()
-      if (event.type === 'turn/end') completion.end(event.data.reason.kind)
-      // presentResult needs the running row's args; applyEvent drops them.
-      if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
-        enrichToolCards(ctx, event, surface.fold)
-      }
-      // Workflow rows are owned by the durable event stream of this exact
-      // Session, not by the process-global workflow lifecycle channel.
-      const workflowUpdate = projectWorkflowSessionDelivery(
-        surface.agent.session,
-        session,
-        surface.workflows,
-        event,
-      )
-      if (workflowUpdate !== null) {
-        surface.workflows = workflowUpdate
-      }
-      const previousFold = surface.fold
-      surface.fold = applyEvent(surface.fold, event, surface.scratch)
-      if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
-        enrichToolCards(ctx, event, surface.fold)
-        const node = surface.fold.nodes[surface.fold.nodes.length - 1]
-        if (node?.kind === 'tool') {
-          const callId = event.type === 'tool/call' ? String(event.data.callId) : String(event.data.subCallId)
-          rememberToolCallCard(surface.scratch, callId, node.callCard)
-        }
-      }
-      anchorRetry(surface.fold, event)
-      if (shouldCoalesceSessionEvent(event)) {
-        if (!shouldPublishCoalescedFold(previousFold, surface.fold)) return
-        uiPublish.request(false)
-      } else {
-        uiPublish.dispose()
-        publish()
-      }
-      return
-    }
-    if (eventName === 'agent/status') {
-      // Only the surface's own agent drives the busy flag; a leaked agent
-      // running its loop must not mark this surface busy.
-      const payload = (args as unknown[])[0] as { agent?: unknown; status?: unknown } | undefined
-      if (payload?.agent !== surface.agent) return
-      surface.busy = payload.status === 'running'
-      if (payload.status === 'idle' && completion.idle(queuedEntries(surface.agent).length > 0 || surface.fold.goal?.phase === 'active', notificationsEnabled())) {
-        if (process.stdout.isTTY) process.stdout.write(completionSequence(process.env.TERM_PROGRAM, !!process.env.TMUX))
-      }
+  const offCatalog = ctx.on('permission-presets/catalog-changed', () => publish(), { global: true })
+  const offStream = ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (agent !== surface.agent) return
+    if (frame.type === 'chunk') {
+      surface.fold = applyEvent(surface.fold, { type: 'assistant/chunk', seq: -1, time: frame.time, data: { chunk: frame.chunk } }, surface.scratch)
+      uiPublish.request(false)
+    } else if (frame.type === 'start' || frame.outcome.kind === 'abandoned') {
+      surface.fold = { ...surface.fold, live: null }
       uiPublish.dispose()
       publish()
     }
+  }, { global: true })
+  const offSession = ctx.on('session/event', (session, event) => {
+    if (session !== surface.agent.session) return
+    if (event.type === 'turn/start') completion.start()
+    if (event.type === 'turn/end') completion.end(event.data.reason.kind)
+    // presentResult needs the running row's args; applyEvent drops them.
+    if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+      enrichToolCards(surface.agent, event, surface.fold)
+    }
+    // Workflow rows are owned by the durable event stream of this exact
+    // Session, not by the process-global workflow lifecycle channel.
+    const workflowUpdate = projectWorkflowSessionDelivery(
+      surface.agent.session,
+      session,
+      surface.workflows,
+      event,
+    )
+    if (workflowUpdate !== null) {
+      surface.workflows = workflowUpdate
+    }
+    const previousFold = surface.fold
+    surface.fold = applyEvent(surface.fold, event, surface.scratch)
+    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+      enrichToolCards(surface.agent, event, surface.fold)
+      const node = surface.fold.nodes[surface.fold.nodes.length - 1]
+      if (node?.kind === 'tool') {
+        const callId = event.type === 'tool/call' ? String(event.data.callId) : String(event.data.subCallId)
+        rememberToolCallCard(surface.scratch, callId, node.callCard)
+      }
+    }
+    anchorRetry(surface.fold, event)
+    if (shouldCoalesceSessionEvent(event)) {
+      if (!shouldPublishCoalescedFold(previousFold, surface.fold)) return
+      uiPublish.request(false)
+    } else {
+      uiPublish.dispose()
+      publish()
+    }
+  }, { global: true })
+  const offStatus = ctx.on('agent/status', ({ agent, status }) => {
+    if (agent !== surface.agent) return
+    surface.busy = status === 'running'
+    if (status === 'idle' && completion.idle(queuedEntries(surface.agent).length > 0 || surface.fold.goal?.phase === 'active', notificationsEnabled())) {
+      if (process.stdout.isTTY) process.stdout.write(completionSequence(process.env.TERM_PROGRAM, !!process.env.TMUX))
+    }
+    uiPublish.dispose()
+    publish()
   }, { global: true })
   // The occupancy projection can change on the same session event the fold
   // just handled; re-publish on its change feed so the strip reflects the
@@ -769,6 +731,7 @@ function subscribe(
       if (key !== 'contextPressure' || session !== surface.agent.session) return
       publish()
     })
+  const offMcp = ctx.on('mcp-manager/status', refreshSettings, { global: true })
   const offSettings = ctx.on('settings/document-updated', refreshSettings)
   const offCredentialReference = ctx.on('credentials/reference-updated', refreshSettings)
   const offCredentialRecord = ctx.on('credentials/record-updated', refreshSettings)
@@ -780,7 +743,11 @@ function subscribe(
   return () => {
     uiPublish.flush()
     uiPublish.dispose()
-    off()
+    offStream()
+    offSession()
+    offStatus()
+    offCatalog()
+    offMcp()
     offSettings()
     offCredentialReference()
     offCredentialRecord()
@@ -816,9 +783,7 @@ async function loadModels(ctx: Context, current: { provider: string; model: stri
           ...(model.inputModalities?.includes('image') === true ? { acceptsImage: true } : {}),
         })
       }
-    } catch {
-      // A provider that cannot list models still routes; skip its catalog.
-    }
+    } catch (error) { reportHostError(ctx, 'list models', error) }
   }
   if (entries.length === 0) {
     entries.push({ provider: current.provider, model: current.model, label: `${current.provider}/${current.model}` })
@@ -885,7 +850,7 @@ async function boot(
     description: command.description,
     needsArgs: command.input !== undefined,
   }))
-  const bootGeneral = tuiScope.get() as GeneralSettings
+  const bootGeneral = tuiScope.get()
   const bootSettings: SettingsData = {
     general: bootGeneral,
     models: { providers: [], credentials: [] },
@@ -950,8 +915,6 @@ async function boot(
     version: 0,
     busy: false,
     agent: created.agent,
-    selection: created.ref,
-    currentModel: created.selection.model,
     commands: commandEntries,
     skills: [],
     models: bootModels,
@@ -994,14 +957,13 @@ async function boot(
   const loadPanels = (): void => {
     const generation = ++modelCatalogGeneration
     const owner = surface.agent
-    void loadModels(ctx, surface.selection.current ?? ctx.agentDefaultModel.currentSelection()).then((models) => {
+    void loadModels(ctx, surface.agent.model.current() ?? ctx.agentDefaultModel.currentSelection()).then((models) => {
       if (generation !== modelCatalogGeneration || surface.agent !== owner) return
       surface.models = models
       surface.version += 1
       store.set({ ...store.getSnapshot(), models, version: surface.version })
-    }).catch(() => {}).then(() => {
-      void reloadSettings().catch(() => {})
-    })
+    }).catch(error => reportHostError(ctx, 'read model catalog', error)).then(reloadSettings)
+      .catch(error => reportHostError(ctx, 'read settings', error))
   }
   let catalogGeneration = 0
   /** Refresh agent-scoped commands immediately and skills without blocking input. */
@@ -1041,9 +1003,7 @@ async function boot(
         surface.feedback = new Map(result.value.items.map(item => [item.messageId, item]))
         publishFeedback()
       }
-    } catch {
-      // A sidecar read racing teardown must not disturb the surface.
-    }
+    } catch (error) { reportHostError(ctx, 'load message feedback', error) }
   }
   const loadReasoning = (): void => {
     const owner = surface.agent
@@ -1052,7 +1012,7 @@ async function boot(
       surface.reasoning = reasoning
       surface.version += 1
       store.set({ ...store.getSnapshot(), reasoning: surface.reasoning, version: surface.version })
-    }).catch(() => {})
+    }).catch(error => reportHostError(ctx, 'read session panel', error))
   }
   // Catalog, settings, and feedback stay off the first-paint path. Subagent
   // rows load when `/subagents` opens (`refreshPanels`), same as sessions.
@@ -1073,10 +1033,10 @@ async function boot(
     // Re-query after credential/config changes instead of freezing the boot fallback.
     loadPanels()
   }
-  const bundleManager = ctx.get('pluginManager') as BundleManager | undefined
+  const bundleManager = ctx.get('pluginManager')
   if (bundleManager) pluginUpdates = new PluginUpdateController(bundleManager, refreshSettings)
   /** Current UI locale, including the initial settings value before publish. */
-  const uiLocale = (): 'zh' | 'en' => surface.settings?.general.locale ?? (tuiScope.get() as GeneralSettings).locale
+  const uiLocale = (): 'zh' | 'en' => surface.settings?.general.locale ?? (tuiScope.get()).locale
   /** Select copy without passing display language into Harness services. */
   const uiText = (zh: string, en: string): string => uiLocale() === 'en' ? en : zh
   let mcpMutation = false
@@ -1086,7 +1046,7 @@ async function boot(
   const togglePlugin = (id: string): ReturnType<typeof toggleProfilePlugin> => {
     const run = pluginToggleTail.then(async () => {
       if (config.profilePatchPath === undefined) return { ok: false as const, code: 'entry-unavailable' as const }
-      const isMcp = [...ctx.loader.entries()].some(entry => entry.options.id === id && entry.options.name === '@deepseek-ai/dsh-mcp-client')
+      const isMcp = [...ctx.loader.entries()].some(entry => entry.options.id === id && ['@deepseek-ai/dsh-mcp-client', '@deepseek-ai/dsh-mcp-manager'].includes(entry.options.name))
       if (isMcp && (changingSession || ctx.agents.list().some(agent => agent.status === 'running' || queuedEntries(agent).length > 0))) return { ok: false as const, code: 'apply-failed' as const, detail: 'Wait for all tasks before changing MCP' }
       if (isMcp) mcpMutation = true
       let result
@@ -1102,10 +1062,7 @@ async function boot(
       if (result.ok) {
         try {
           await reloadSettings()
-        } catch {
-          // Loader already settled the toggle; the settings event or next
-          // panel refresh supplies the same inventory after teardown races.
-        }
+        } catch (error) { reportHostError(ctx, 'refresh plugin inventory', error) }
       }
       return result
     })
@@ -1115,7 +1072,7 @@ async function boot(
   // Resident sessions own their handles and projections until resumed or exit.
   // Bounded by count; never silently evict a live task to make room.
   const parked = new Map<string, { handle: AgentHandle; surface: Surface; store: TuiStore; off: () => void }>()
-  const notificationsEnabled = (): boolean => (tuiScope.get() as GeneralSettings).taskNotifications === 'always'
+  const notificationsEnabled = (): boolean => (tuiScope.get()).taskNotifications === 'always'
   const isResident = (agent: Agent): boolean => parked.get(String(agent.id))?.surface.agent === agent
   const parkCurrent = (): void => {
     const owner = surface
@@ -1151,11 +1108,10 @@ async function boot(
   }
   const draftImages = new DraftImageRegistry()
   let imageDraftEpoch = 0
-  const currentModelAcceptsImage = (): boolean => modelRouteAcceptsImages(
-    surface.models,
-    (surface.selection.current ?? ctx.agentDefaultModel.currentSelection()).provider,
-    surface.currentModel,
-  )
+  const currentModelAcceptsImage = (): boolean => {
+    const route = surface.agent.model.current() ?? ctx.agentDefaultModel.currentSelection()
+    return modelRouteAcceptsImages(surface.models, route.provider, route.model)
+  }
   let savingImages = false
   const ingestImageBatch = async (
     inputs: readonly { data: Uint8Array; mediaType: ImageMediaType; name: string }[],
@@ -1307,22 +1263,6 @@ async function boot(
       throw error
     }
   }
-  const foldHooks = {
-    before(event: SessionEvent, state: FoldState): void {
-      if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
-        enrichToolCards(ctx, event, state)
-      }
-    },
-    after(event: SessionEvent, state: FoldState, replayScratch: FoldScratch): void {
-      if (event.type !== 'tool/call' && event.type !== 'tool/ptc-dispatch-start') return
-      enrichToolCards(ctx, event, state)
-      const node = state.nodes[state.nodes.length - 1]
-      if (node?.kind === 'tool') {
-        const callId = event.type === 'tool/call' ? String(event.data.callId) : String(event.data.subCallId)
-        rememberToolCallCard(replayScratch, callId, node.callCard)
-      }
-    },
-  }
   let resumeGeneration = 0
   let resumeAbort: AbortController | null = null
   const publishSurfaceFold = (): void => {
@@ -1405,8 +1345,6 @@ async function boot(
       surface.scratch = createScratch()
       surface.agent = next.agent
       surface.cwd = nextCwd
-      surface.selection = next.ref
-      surface.currentModel = next.selection.model
       surface.busy = false
       surface.pendingApproval = null
       surface.pendingQuestion = null
@@ -1512,8 +1450,6 @@ async function boot(
       return `${uiText('恢复失败', 'Resume failed')}: ${error instanceof Error ? error.message : String(error)}`
     }
     const next = prepared.handle
-    const selection = prepared.selection
-    const ref = prepared.ref
     const nextReasoning = prepared.reasoning
     const events = prepared.events
     if (resumeWasCancelled(controller.signal, gen, resumeGeneration)) {
@@ -1530,6 +1466,23 @@ async function boot(
     let nextCwd: string
     try {
       const replayed = await replayTuiResumeOrDispose(next, async () => {
+        const agent = next.agent
+        const foldHooks = {
+          before(event: SessionEvent, state: FoldState): void {
+            if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
+              enrichToolCards(agent, event, state)
+            }
+          },
+          after(event: SessionEvent, state: FoldState, replayScratch: FoldScratch): void {
+            if (event.type !== 'tool/call' && event.type !== 'tool/ptc-dispatch-start') return
+            enrichToolCards(agent, event, state)
+            const node = state.nodes[state.nodes.length - 1]
+            if (node?.kind === 'tool') {
+              const callId = event.type === 'tool/call' ? String(event.data.callId) : String(event.data.subCallId)
+              rememberToolCallCard(replayScratch, callId, node.callCard)
+            }
+          },
+        }
         const sidecar = await projections.read(String(next.agent.session.header.id), next.agent.session.header.createdAt)
         let targetFold: FoldState
         let targetScratch: FoldScratch
@@ -1629,8 +1582,6 @@ async function boot(
     surface.scratch = scratch
     surface.agent = next.agent
     surface.cwd = nextCwd
-    surface.selection = ref
-    surface.currentModel = selection.model
     surface.busy = false
     surface.pendingApproval = null
     surface.pendingQuestion = null
@@ -1918,7 +1869,7 @@ async function boot(
           // Cancel first so whenIdle in the teardown settles promptly even
           // when the user quits mid-turn; nothing here may throw, or the
           // launcher's teardown race escalates into a failing exit code.
-          try { surface.agent.cancel({ kind: 'user' }) } catch {}
+          try { surface.agent.cancel({ kind: 'user' }) } catch (error) { reportHostError(ctx, 'cancel on exit', error) }
           surfaceClosing = true
           // Keep the Loader alive until an admitted atomic profile mutation settles.
           void pluginToggleTail.then(() => requestExit(ctx, EXIT_OK))
@@ -1970,7 +1921,8 @@ async function boot(
               mention: formatSessionReferenceMention({ sessionId: candidate.sessionId, label: candidate.label }),
               ...(candidate.cwd === undefined ? {} : { cwd: candidate.cwd }),
             }))
-          } catch {
+          } catch (error) {
+            reportHostError(ctx, 'list session references', error)
             return []
           }
         },
@@ -2032,15 +1984,14 @@ async function boot(
           const reasoning = await resolveTuiReasoning(ctx, nextSelection)
           await ctx.agentDefaultModel.saveSelection(nextSelection)
           if (surface.agent !== agent) throw new Error('The session changed while saving model selection')
-          surface.selection.current = nextSelection
-          surface.currentModel = model
+          agent.model.select(nextSelection)
           surface.reasoning = reasoning
           surface.version += 1
           store.set({ ...store.getSnapshot(), provider, model, reasoning, version: surface.version })
         },
         setEffort: async (effort) => {
           const agent = surface.agent
-          const selected = surface.selection.current ?? ctx.agentDefaultModel.currentSelection()
+          const selected = surface.agent.model.current() ?? ctx.agentDefaultModel.currentSelection()
           if (effort !== undefined && !surface.reasoning.levels.includes(effort)) throw new Error('Unsupported reasoning effort')
           const nextSelection = {
             provider: selected.provider, model: selected.model,
@@ -2049,8 +2000,7 @@ async function boot(
           const reasoning = await resolveTuiReasoning(ctx, nextSelection)
           await ctx.agentDefaultModel.saveSelection(nextSelection)
           if (surface.agent !== agent) throw new Error('The session changed while saving reasoning effort')
-          surface.selection.current = nextSelection
-          surface.currentModel = selected.model
+          agent.model.select(nextSelection)
           surface.reasoning = reasoning
           surface.version += 1
           store.set({ ...store.getSnapshot(), reasoning, version: surface.version })
@@ -2127,12 +2077,12 @@ async function boot(
               surface.subagents = rows
               surface.version += 1
               store.set({ ...store.getSnapshot(), subagents: rows, version: surface.version })
-            }).catch(() => {})
+            }).catch(error => reportHostError(ctx, 'read subagents', error))
             return
           }
           const liveRows: SessionEntry[] = ctx.agents.list().map((agent): SessionEntry => ({
             id: agent.id,
-            model: agent.options.model ?? '',
+            model: agent.model.current()?.model ?? '',
             status: agent.status,
           }))
           sessionRowsRequest?.abort()
@@ -2140,18 +2090,18 @@ async function boot(
           sessionRowsRequest = request
           surfaceRequests.add(request)
           const owner = surface.agent
-          void loadSessionRows(ctx.get('sessionQuery'), liveRows, request.signal, { cache: sessionTitleCache, persistence: ctx.get('sessionPersistence'), isLive: id => ctx.sessions.get(id) !== undefined }).then((rows) => {
+          void loadSessionRows(ctx.get('sessionQuery'), liveRows, request.signal, { cache: sessionTitleCache, persistence: ctx.get('sessionPersistence'), reportError: (op, error) => reportHostError(ctx, op, error), isLive: id => ctx.sessions.get(id) !== undefined }).then((rows) => {
             if (request.signal.aborted || sessionRowsRequest !== request || surface.agent !== owner) return
             surface.version += 1
             store.set({ ...store.getSnapshot(), sessions: rows.map(row => ({ ...row, resident: parked.has(String(row.id)) })), version: surface.version })
-          }).catch(() => {}).finally(() => {
+          }).catch(error => { if (!request.signal.aborted) reportHostError(ctx, 'read sessions', error) }).finally(() => {
             surfaceRequests.delete(request)
             if (sessionRowsRequest === request) sessionRowsRequest = undefined
           })
         },
         killJob: (id) => {
           const jobs = ctx.get('jobs')
-          try { jobs?.kill(JobId(id), surface.agent.id) } catch {}
+          try { jobs?.kill(JobId(id), surface.agent.id) } catch (error) { reportHostError(ctx, 'stop job', error) }
           surface.jobs = jobsRows(ctx, surface.agent, Date.now())
           surface.version += 1
           store.set({ ...store.getSnapshot(), jobs: surface.jobs, version: surface.version })
@@ -2250,7 +2200,7 @@ async function boot(
         await surface.agent.whenIdle()
         const nodes = store.getSnapshot().nodes
         for (const node of nodes.slice(firstCount)) {
-          const rendered = renderNodePlain(node, (tuiScope.get() as GeneralSettings).locale)
+          const rendered = renderNodePlain(node, (tuiScope.get()).locale)
           if (rendered !== '') (node.kind === 'status' && node.error ? process.stderr : process.stdout).write(rendered + '\n')
         }
       }
@@ -2261,7 +2211,7 @@ async function boot(
       const legacyDone = runLegacy({
         onPrompt: async (text) => { await runLinearPrompt(text) },
         onExit: () => requestExit(ctx, EXIT_OK),
-      }, (tuiScope.get() as GeneralSettings).locale)
+      }, (tuiScope.get()).locale)
       await legacyDone
     }
   } catch (error) {
@@ -2270,14 +2220,14 @@ async function boot(
     abortSurfaceRequests()
     offKeybindings()
     await pluginToggleTail
-    try { offSkillsChange() } catch {}
-    try { unsubscribe() } catch {}
+    try { offSkillsChange() } catch (error) { reportHostError(ctx, 'unsubscribe skills', error) }
+    try { unsubscribe() } catch (error) { reportHostError(ctx, 'unsubscribe session', error) }
     for (const entry of parked.values()) {
       entry.off()
       await disposePrepared(entry.handle)
     }
     parked.clear()
-    try { await surface.agent.whenIdle() } catch {}
+    try { await surface.agent.whenIdle() } catch (error) { reportHostError(ctx, 'wait for idle', error) }
     await recency.drain()
     await projections.drain()
   }

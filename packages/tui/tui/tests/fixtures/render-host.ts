@@ -1,0 +1,36 @@
+import type { TuiHost } from '../../src/render'
+
+export function renderHost(overrides: Partial<TuiHost> = {}): TuiHost {
+  return {
+    submit: () => {},
+    cancel: () => {},
+    exit: () => {},
+    newSession: () => {},
+    selectModel: () => {},
+    setEffort: () => {},
+    cycleSandbox: () => 'read-only',
+    cancelResume: () => {},
+    approve: () => {},
+    answerQuestion: () => {},
+    updateSetting: () => Promise.resolve(),
+    setCredential: () => Promise.resolve(),
+    unsetCredential: () => Promise.resolve(),
+    refreshPanels: () => {},
+    refreshSettings: () => {},
+    togglePlugin: () => Promise.resolve({ ok: true, enabled: true }),
+    killJob: () => {},
+    rateMessage: () => Promise.resolve(null),
+    resumeSession: () => Promise.resolve(null),
+    switchPreset: () => Promise.resolve(null),
+    updatePluginConfig: () => Promise.resolve(null),
+    renameSession: () => Promise.resolve(null),
+    changeWorkspace: () => Promise.resolve(null),
+    attachFile: () => Promise.resolve({ error: null, chip: '[Image #1]' }),
+    attachFiles: () => Promise.resolve({ error: null, chips: ['[Image #1]'] }),
+    listSessionReferences: () => Promise.resolve([]),
+    attachClipboardImage: () => Promise.resolve({ error: null, chip: '[Image #1]' }),
+    syncImageChips: (_previous, next) => next,
+    forkSession: () => Promise.resolve(null),
+    ...overrides,
+  }
+}

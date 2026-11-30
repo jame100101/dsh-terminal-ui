@@ -15,8 +15,8 @@ import { fitStatsStrip, formatStats, localizeFoldStatus, markdownLines, renderNo
 const stringWidthOf = stringWidth
 
 /** Build one fake log event with the seq and time it occupies. */
-function event(type: string, data: unknown, seq: number, time = seq): SessionEvent {
-  return { type, seq, time, data } as SessionEvent
+function event<T extends SessionEvent['type']>(type: T, data: unknown, seq: number, time = seq): SessionEvent<T> {
+  return { type, seq, time, data } as SessionEvent<T>
 }
 
 const text = (value: string): ContentBlock => ({ type: 'text', text: value })
@@ -30,11 +30,11 @@ function canonicalSequence(): SessionEvent[] {
     event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: 'first inspect' } }, 3, 100),
     event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 1, text: 'Let me look.' } }, 4, 110),
     event('tool/call', { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{"path":"a.ts"}' }, 5, 120),
-    event('tool/result', { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text('line one')] }] } }, 6, 320),
+    event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [text('line one')] } }, 6, 320),
     event('tool/call', { turn: 1, step: 1, callId: 'c2', name: 'bash', arguments: '{"command":"pnpm test"}' }, 7, 330),
-    event('tool/result', { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c2', content: [text('ok')] }], isError: false } }, 8, 430),
+    event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c2', content: [text('ok')], isError: false } }, 8, 430),
     event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'usage', usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 800 } } }, 9, 440),
-    event('assistant/message', { turn: 1, step: 1, message: { id: 'a1', role: 'assistant', content: [text('All green.')], source: { kind: 'model' } } }, 10, 450),
+    event('assistant/message', { stream: [], turn: 1, step: 1, message: { id: 'a1', role: 'assistant', content: [text('All green.')], source: { kind: 'model' } } }, 10, 450),
     event('step/end', { turn: 1, step: 1 }, 11, 460),
     event('turn/end', { turn: 1, reason: { kind: 'completed' } }, 12, 470),
   ]
@@ -121,7 +121,7 @@ describe('session fold', () => {
     const state = foldAll([
       event('turn/start', { turn: 1 }, 0),
       event('tool/call', { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"nope"}' }, 1, 10),
-      event('tool/result', { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text('boom')], isError: true }] } }, 2, 20),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [text('boom')], isError: true } }, 2, 20),
     ])
     const tool = state.nodes.find(node => node.kind === 'tool')
     expect(tool?.kind === 'tool' && tool.status).toBe('error')
@@ -135,15 +135,15 @@ describe('session fold', () => {
       event('tool/result', {
         turn: 1, step: 1,
         error: { name: 'Error', code: 'FAILED' },
-        message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text('ok')] }] },
+        message: { role: 'tool', toolCallId: 'c1', content: [text('ok')] },
       }, 2, 20),
     ])
     const tool = state.nodes.find(node => node.kind === 'tool')
     expect(tool?.kind === 'tool' && tool.status).toBe('done')
     expect(decodeToolResult(event('tool/result', {
       turn: 1, step: 1,
-      message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text('ok')], isError: true }] },
-    }, 3))?.isError).toBe(true)
+      message: { role: 'tool', toolCallId: 'c1', content: [text('ok')], isError: true },
+    }, 3)).isError).toBe(true)
   })
 
   it('pairs parallel tool results by callId instead of the last running row', () => {
@@ -152,11 +152,11 @@ describe('session fold', () => {
       event('tool/call', { turn: 1, step: 1, callId: 'b', name: 'bash', arguments: '{"command":"ls"}' }, 2, 20),
       event('tool/result', {
         turn: 1, step: 1,
-        message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'a', content: [text('file-a')] }] },
+        message: { role: 'tool', toolCallId: 'a', content: [text('file-a')] },
       }, 3, 30),
       event('tool/result', {
         turn: 1, step: 1,
-        message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'b', content: [text('file-b')] }] },
+        message: { role: 'tool', toolCallId: 'b', content: [text('file-b')] },
       }, 4, 40),
     ])
     const tools = state.nodes.filter(node => node.kind === 'tool')
@@ -201,7 +201,7 @@ describe('session fold', () => {
     })
     state = applyEvent(state, event('tool/result', {
       turn: 1, step: 1,
-      message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'write-1', content: [text('ok')] }] },
+      message: { role: 'tool', toolCallId: 'write-1', content: [text('ok')] },
     }, 2), scratch)
     state = applyEvent(state, event('turn/end', { turn: 1, reason: { kind: 'completed' } }, 3), scratch)
     expect(state.nodes.find(node => node.kind === 'deliverables')).toEqual({
@@ -220,7 +220,7 @@ describe('session fold', () => {
     rememberToolCallCard(scratch, 'failed-write', { card: 'diff', locations: [{ path: 'failed.ts' }] })
     state = applyEvent(state, event('tool/result', {
       turn: 1, step: 1, error: { name: 'Error', code: 'FAILED' },
-      message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'failed-write', content: [text('failed')], isError: true }] },
+      message: { role: 'tool', toolCallId: 'failed-write', content: [text('failed')], isError: true },
     }, 2), scratch)
     state = applyEvent(state, event('tool/call', {
       turn: 1, step: 1, callId: 'read-1', name: 'read', arguments: '{}',
@@ -228,7 +228,7 @@ describe('session fold', () => {
     rememberToolCallCard(scratch, 'read-1', { card: 'generic', kind: 'read', locations: [{ path: 'read.ts' }] })
     state = applyEvent(state, event('tool/result', {
       turn: 1, step: 1,
-      message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'read-1', content: [text('ok')] }] },
+      message: { role: 'tool', toolCallId: 'read-1', content: [text('ok')] },
     }, 4), scratch)
     state = applyEvent(state, event('turn/end', { turn: 1, reason: { kind: 'completed' } }, 5), scratch)
     expect(state.nodes.some(node => node.kind === 'deliverables')).toBe(false)
@@ -259,12 +259,12 @@ describe('session fold', () => {
       event('step/start', { turn: 1, step: 1 }, 1, 10),
       event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '第一段思考' } }, 2, 20),
       event('tool/call', { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{}' }, 3, 30),
-      event('tool/result', { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text('ok')] }] } }, 4, 40),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [text('ok')] } }, 4, 40),
       event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: '第二段思考' } }, 5, 50),
       event('tool/call', { turn: 1, step: 1, callId: 'c2', name: 'bash', arguments: '{}' }, 6, 60),
-      event('tool/result', { turn: 1, step: 1, message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c2', content: [text('ok')] }] } }, 7, 70),
+      event('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c2', content: [text('ok')] } }, 7, 70),
       event('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 2, text: '第三段思考' } }, 8, 80),
-      event('assistant/message', { turn: 1, step: 1, message: { id: 'a1', role: 'assistant', content: [text('完成')] } }, 9, 90),
+      event('assistant/message', { stream: [{ type: 'chunk', time: 80, chunk: { type: 'reasoning-delta', index: 2, text: '第三段思考' } }], turn: 1, step: 1, message: { id: 'a1', role: 'assistant', content: [text('完成')] } }, 9, 90),
     ])
     // One think node per turn, segments appended in order — no repeated
     // "Thinking" rows for every tool call.
@@ -353,7 +353,7 @@ describe('session fold', () => {
     const state = foldAll([
       event('step/start', { turn: 1, step: 1 }, 0, 0),
       event('request/header', {
-        header: { config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }, reason: 'initial',
+        header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' } }, reason: 'initial',
       }, 1, 1),
       event('assistant/chunk', {
         turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'one' },
@@ -384,16 +384,17 @@ describe('session fold', () => {
       }, 8, 8),
       event('step/end', { turn: 1, step: 2 }, 9, 9),
     ])
-    expect(state.stats.costUsd).toBeCloseTo(0.4228 + 1.308625)
+    expect(state.stats.costUsd).toBeCloseTo(1.506 + 5.324, 8)
   })
 
   it('prices a completed usage-only response without inventing timing samples', () => {
     const state = foldAll([
       event('step/start', { turn: 1, step: 1 }, 0, 10),
       event('request/header', {
-        header: { config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }, reason: 'initial',
+        header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' } }, reason: 'initial',
       }, 1, 11),
       event('assistant/message', {
+        stream: [],
         turn: 1,
         step: 1,
         message: { id: 'empty', role: 'assistant', content: [], source: { kind: 'model' } },
@@ -402,7 +403,7 @@ describe('session fold', () => {
       event('step/end', { turn: 1, step: 1 }, 3, 13),
     ])
     expect(state.stats.tokens).toMatchObject({ input: 1_000_000, output: 1_000_000 })
-    expect(state.stats.costUsd).toBeCloseTo(0.42)
+    expect(state.stats.costUsd).toBeCloseTo(1.5, 8)
     expect(state.stats.llmMs).toBe(0)
     expect(state.stats.stepsWithTtft).toBe(0)
   })
@@ -642,6 +643,7 @@ describe('session fold', () => {
   it('marks interrupted assistant prefixes and shows image placeholders', () => {
     const interrupted = foldAll([
       event('assistant/message', {
+        stream: [],
         turn: 1,
         step: 1,
         interrupted: true,
@@ -685,7 +687,7 @@ describe('session fold', () => {
       event('tool/result', {
         turn: 1,
         step: 1,
-        message: { role: 'user', content: [{ type: 'tool-result', toolCallId: 'c1', content: [text(huge)] }] },
+        message: { role: 'tool', toolCallId: 'c1', content: [text(huge)] },
       }, 2, 20),
     ])
     const tool = settled.nodes.find(node => node.kind === 'tool')
@@ -715,6 +717,7 @@ describe('session fold', () => {
     const settled = foldAll([
       event('user/message', { id: 'u1', role: 'user', content: [text(huge)], source: { kind: 'user' } }, 0, 0),
       event('assistant/message', {
+        stream: [],
         turn: 1,
         step: 1,
         message: { id: 'a1', role: 'assistant', content: [text(huge)], source: { kind: 'model' } },
@@ -740,6 +743,7 @@ describe('session fold', () => {
       }, seq, seq))
       seq += 1
       events.push(event('assistant/message', {
+        stream: [],
         turn,
         step: 1,
         message: { id: `a${turn}`, role: 'assistant', content: [text(body)], source: { kind: 'model' } },
@@ -801,7 +805,9 @@ describe('alpha tool-role message contract', () => {
     expect(tools.map(node => [node.callId, node.status, node.text])).toEqual([
       ['alpha-a', 'done', 'actual content'], ['alpha-b', 'error', 'denied'],
     ])
-    expect(decodeToolResult(events[2]!)?.content).toEqual([text('denied')])
+    const denied = events[2]
+    if (denied?.type !== 'tool/result') throw new Error('Expected the recorded result for alpha-b')
+    expect(decodeToolResult(denied).content).toEqual([text('denied')])
   })
 })
 

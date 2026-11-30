@@ -61,7 +61,7 @@ describe('official approval / cancel / durable resume roundtrip', () => {
       { id: 'session-title-llm', disabled: true },
     ], async root => {
       root.provide('profileContext')
-      root.set('profileContext', { name: 'approval-fixture', dir: profile, patchPath: join(profile, 'cordis.patch.yml'), installAnchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlays: [], telemetryDisabledEnv: '1' })
+      root.set('profileContext', { name: 'approval-fixture', dir: profile, patchPath: join(profile, 'cordis.patch.yml'), installAnchor, cwd: workspace, home, startedBundles: ['@deepseek-ai/dsh-base'], overlayPaths: [], telemetryDisabledEnv: '1' })
       await root.plugin(PluginPackages, { resolution })
       provideCmdline(root, { args: [], exit: () => {} })
     }, pathToFileURL(installAnchor).href)
@@ -113,7 +113,7 @@ describe('official approval / cancel / durable resume roundtrip', () => {
     }))
     const created = await createTuiAgent(ctx, workspace)
     const agent = created.agent
-    created.ref.current = { provider: 'auto-test', model: 'fixture' }
+    created.agent.model.select({ provider: 'auto-test', model: 'fixture' })
     expect(readPermissionPresets(ctx, agent)?.options.some(option => option.value === 'auto')).toBe(false)
     const require = createRequire(import.meta.url)
     const baseRequire = createRequire(require.resolve('@deepseek-ai/dsh-base/package.json'))
@@ -140,7 +140,7 @@ describe('official approval / cancel / durable resume roundtrip', () => {
     const adapter = new MockAdapter([toolResponse('approval-ok'), textResponse('approved answer'), textResponse('resumed answer')])
     const offAdapter = ctx.llm.registerAdapter(['approval-test'], adapter)
     const created = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'approval-test', model: 'fixture-model' }
+    created.agent.model.select({ provider: 'approval-test', model: 'fixture-model' })
     const offApproval = ctx.on('approval/request', async (request, next) => request.agent === created.agent ? 'allowed-once' : next())
     const previousExecutions = approvedExecutions
     try {
@@ -176,7 +176,7 @@ describe('official approval / cancel / durable resume roundtrip', () => {
     const adapter = new MockAdapter([toolResponse('approval-cancel')])
     const offAdapter = ctx.llm.registerAdapter(['approval-cancel-test'], adapter)
     const created = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'approval-cancel-test', model: 'fixture-model' }
+    created.agent.model.select({ provider: 'approval-cancel-test', model: 'fixture-model' })
     const reached = Promise.withResolvers<void>()
     const answer = Promise.withResolvers<ApprovalOutcome>()
     const offApproval = ctx.on('approval/request', (request, next) => {
@@ -209,7 +209,7 @@ describe('official approval / cancel / durable resume roundtrip', () => {
     const offAdapter = ctx.llm.registerAdapter(['approval-policy-test'], adapter)
     const created = await createTuiAgent(ctx, workspace)
     const other = await createTuiAgent(ctx, workspace)
-    created.ref.current = { provider: 'approval-policy-test', model: 'fixture-model' }
+    created.agent.model.select({ provider: 'approval-policy-test', model: 'fixture-model' })
     let prompts = 0
     const offApproval = ctx.on('approval/request', (request, next) => {
       if (request.agent !== created.agent) return next()
