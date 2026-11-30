@@ -3,7 +3,7 @@ name: TUI plugin CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -18,24 +18,25 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Full suite / ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['24.22.3', '26.13.1']
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
-          node-version: '24'
-          cache: pnpm
+          node-version: ${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+        with:
+          cache: true
       - run: pnpm install --frozen-lockfile
-      - name: Host build and typecheck
-        run: pnpm run build:lib:host
-      - name: Client build and typecheck
-        run: pnpm run build:lib:client
-      - name: TUI and launcher tests
-        run: pnpm test
-      - name: Repository closure and bilingual docs
-        run: |
-          pnpm run verify:repo
-          pnpm run test:docs
-          pnpm run typecheck
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm verify:repo
+      - run: pnpm test:docs
