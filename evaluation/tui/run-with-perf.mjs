@@ -56,7 +56,7 @@ const sample = async () => {
 void sample()
 const timer = setInterval(() => void sample(), sampleMs)
 const forward = signal => {
-  try { child.kill(signal) } catch { /* child already exited */ }
+  try { child.kill(signal) } catch (error) { if (error?.code !== 'ESRCH') throw error }
 }
 const onSigint = () => forward('SIGINT')
 const onSigterm = () => forward('SIGTERM')
@@ -71,6 +71,6 @@ clearInterval(timer)
 process.off('SIGINT', onSigint)
 process.off('SIGTERM', onSigterm)
 appendFileSync(logPath, `[dsh-tui-eval] exit=${String(outcome.code)} signal=${String(outcome.signal)} peak_rss=${peakRssBytes}\n`)
-try { viewer?.kill() } catch { /* viewer already closed */ }
+try { viewer?.kill() } catch (error) { if (error?.code !== 'ESRCH') throw error }
 if (outcome.code !== null) process.exitCode = outcome.code
 else process.exitCode = outcome.signal === 'SIGINT' ? 130 : 1

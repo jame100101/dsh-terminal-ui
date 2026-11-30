@@ -181,7 +181,7 @@ try {
   campaignEndedAt = Date.now()
   maxThinkingStallMs = Math.max(maxThinkingStallMs, campaignEndedAt - lastThinkingChange)
   stopping = true
-  try { pty.kill() } catch { /* PTY already exited */ }
+  try { pty.kill() } catch (error) { if (error?.code !== 'ESRCH') campaignError ??= `PTY cleanup failed: ${String(error)}` }
   await buildPromise
 }
 

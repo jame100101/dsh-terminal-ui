@@ -5,7 +5,8 @@
  * @module @deepseek-ai/dsh-tui/src/image-clipboard
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, type SpawnOptions } from 'node:child_process'
+import type { EventEmitter } from 'node:events'
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { sniffMediaType } from './image-intake'
 
@@ -22,8 +23,11 @@ export interface ClipboardImageCommand {
   args: readonly string[]
 }
 
-/** Injectable spawn used by tests. */
-export type ClipboardImageSpawn = typeof spawn
+export type ClipboardImageSpawn = (command: string, args: readonly string[], options: SpawnOptions) => {
+  stdout: Pick<EventEmitter, 'on'> | null
+  once: EventEmitter['once']
+  kill(): void
+}
 
 /**
  * Platform clipboard commands that print image bytes to stdout.
@@ -93,7 +97,7 @@ function readBytes(command: string, args: readonly string[], spawnImpl: Clipboar
   return new Promise((resolve) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const cancel = (): void => { settle(null); child?.kill?.() }
+    const cancel = (): void => { settle(null); child.kill() }
     const settle = (bytes: Uint8Array | null): void => {
       if (settled) return
       settled = true

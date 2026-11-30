@@ -22,7 +22,7 @@ const historyCache = new WeakMap<object, { count: number; last: SessionEvent | u
  * @param now - epoch milliseconds used for live rows.
  * @returns owner-scoped panel rows in registry order.
  */
-export function projectJobsRows(jobs: JobsList, agent: Agent, now: number): JobRow[] {
+export function projectJobsRows(jobs: JobsList, agent: Pick<Agent, 'id' | 'session'>, now: number): JobRow[] {
   const liveRows = jobs.list(agent.id).map((snapshot: JobView): JobRow => ({
     id: snapshot.id,
     kind: snapshot.kind,
@@ -31,7 +31,6 @@ export function projectJobsRows(jobs: JobsList, agent: Agent, now: number): JobR
     ...(snapshot.detail === undefined ? {} : { detail: snapshot.detail }),
     elapsedMs: (snapshot.finishedAt ?? now) - snapshot.startedAt,
   }))
-  if (!agent.session) return liveRows
   const events = agent.session.snapshotEvents()
   const cached = historyCache.get(agent.session)
   const extendsCached = cached !== undefined && events.length >= cached.count && (cached.count === 0 || events[cached.count - 1] === cached.last)
@@ -47,7 +46,7 @@ export function projectJobsRows(jobs: JobsList, agent: Agent, now: number): JobR
  * @param current - surface Agent whose panel is subscribed.
  * @returns whether the surface should refresh.
  */
-export function jobsChangeVisibleTo(owner: SessionId | undefined, current: Agent): boolean {
+export function jobsChangeVisibleTo(owner: SessionId | undefined, current: Pick<Agent, 'id'>): boolean {
   return owner === undefined || owner === current.id
 }
 

@@ -205,7 +205,7 @@ describe('Ink output arbiter and Windows fullscreen diff', () => {
       return true
     }
     function Screen(): ReactElement {
-      const inkStdout = useStdout().stdout as unknown as FakeStdout
+      const inkStdout = useStdout().stdout
       const [size, setSize] = useState({ columns: inkStdout.columns, rows: inkStdout.rows })
       useEffect(() => {
         const onResize = (): void => {

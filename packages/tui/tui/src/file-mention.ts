@@ -77,8 +77,9 @@ export function listWorkspaceMentions(
   let entries: MentionEntry[]
   try {
     entries = readDir(absDir)
-  } catch {
-    return []
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(String(error.code))) return []
+    throw error
   }
   const prefix = dirPart.replaceAll('\\', '/')
   return entries

@@ -1,6 +1,6 @@
 /** Pure context/action translation. Both Ink consumers resolve the same stream;
  * translating before legacy handlers keeps editing, palette and draft semantics. */
-export interface InputKey { [name: string]: boolean | number | string | undefined }
+export type InputKey = Partial<import('ink').Key> & Record<string, boolean | number | string | undefined>
 export type BindingContext = 'Global' | 'Chat' | 'Settings' | 'SessionPicker'
 export interface Binding { context: BindingContext; keys: string[]; action: string | null }
 export interface KeybindingConfig { bindings: readonly Binding[]; error?: string; path?: string; warnings?: readonly string[] }

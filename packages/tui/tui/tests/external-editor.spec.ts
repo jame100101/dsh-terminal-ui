@@ -54,7 +54,7 @@ it('cancels an actual child, waits for close and cleans its temporary draft', as
     let file = ''
     // writeFile creates the probe before writing its path; an empty read is not readiness.
     for (let n = 0; n < 100; n++) {
-      try { file = await readFile(probe, 'utf8'); if (file !== '') break } catch { /* Child has not created its probe yet. */ }
+      try { file = await readFile(probe, 'utf8'); if (file !== '') break } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
       await new Promise(resolve => setTimeout(resolve, 10))
     }
     expect(file).not.toBe('')

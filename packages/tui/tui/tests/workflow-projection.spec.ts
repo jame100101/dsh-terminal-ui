@@ -1,22 +1,26 @@
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { describe, expect, it } from 'vitest'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { WorkflowRunId } from '@deepseek-ai/dsh-workflow/types'
+import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   MAX_COMPLETED_WORKFLOW_ROWS, applyWorkflowSessionEvent, createWorkflowProjection, foldWorkflowSessionEvents, projectWorkflowSessionDelivery,
 } from '../src/workflow-projection'
 
-function event(type: string, data: unknown, seq = 0): SessionEvent {
-  return { type, data, seq, time: seq } as unknown as SessionEvent
+type WorkflowEvent = Extract<SessionEvent, { type: `tool-workflow/${string}` }>
+type WorkflowInput = { [E in WorkflowEvent as E['type']]: Pick<E, 'type' | 'data'> }[WorkflowEvent['type']]
+
+function event(input: WorkflowInput, seq = 0): WorkflowEvent {
+  return { ...input, seq: SessionSeq(seq), time: seq }
 }
 
 describe('durable workflow projection', () => {
   it('folds a run and member lifecycle into one row', () => {
     const events = [
-      event('tool-workflow/run-start', { runId: 'run-a', name: 'audit' }, 1),
-      event('tool-workflow/agent-start', { runId: 'run-a', seq: 1, label: 'one', phase: 'inspect', childId: 'child-a' }, 2),
-      event('tool-workflow/agent-end', { runId: 'run-a', seq: 1, outcome: 'completed' }, 3),
-      event('tool-workflow/run-end', { runId: 'run-a', stopReason: 'completed' }, 4),
+      event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-a'), name: 'audit' } }, 1),
+      event({ type: 'tool-workflow/agent-start', data: { runId: WorkflowRunId('run-a'), seq: 1, label: 'one', phase: 'inspect', childId: SessionId('child-a') } }, 2),
+      event({ type: 'tool-workflow/agent-end', data: { runId: WorkflowRunId('run-a'), seq: 1, outcome: 'completed' } }, 3),
+      event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('run-a'), stopReason: 'completed' } }, 4),
     ]
     expect([...foldWorkflowSessionEvents(events).values()]).toEqual([{
       id: 'run-a', name: 'audit', status: 'completed', phase: 'inspect', agentsStarted: 1,
@@ -25,20 +29,20 @@ describe('durable workflow projection', () => {
 
   it('ignores member/end events that cannot prove current-session ownership', () => {
     const current = createWorkflowProjection()
-    const projected = applyWorkflowSessionEvent(current, event('tool-workflow/agent-start', { runId: 'foreign', seq: 1 }))
+    const projected = applyWorkflowSessionEvent(current, event({ type: 'tool-workflow/agent-start', data: { runId: WorkflowRunId('foreign'), seq: 1, label: 'other', childId: SessionId('child') } }))
     expect(projected).toBe(current)
-    expect(applyWorkflowSessionEvent(projected, event('tool-workflow/run-end', { runId: 'foreign', stopReason: 'error' }, 2))).toBe(current)
+    expect(applyWorkflowSessionEvent(projected, event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('foreign'), stopReason: 'error' } }, 2))).toBe(current)
   })
 
   it('maps cancelled and unknown stop reasons without inventing error details', () => {
     const running = applyWorkflowSessionEvent(
-      applyWorkflowSessionEvent(createWorkflowProjection(), event('tool-workflow/run-start', { runId: 'run-a', name: 'audit' })),
-      event('tool-workflow/run-end', { runId: 'run-a', stopReason: 'cancelled' }),
+      applyWorkflowSessionEvent(createWorkflowProjection(), event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-a'), name: 'audit' } })),
+      event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('run-a'), stopReason: 'cancelled' } }),
     )
     expect(running.get('run-a')).toEqual({ id: 'run-a', name: 'audit', status: 'cancelled', agentsStarted: 0 })
     const failed = applyWorkflowSessionEvent(
-      applyWorkflowSessionEvent(createWorkflowProjection(), event('tool-workflow/run-start', { runId: 'run-b', name: 'audit' })),
-      event('tool-workflow/run-end', { runId: 'run-b', stopReason: 'error' }),
+      applyWorkflowSessionEvent(createWorkflowProjection(), event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-b'), name: 'audit' } })),
+      event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('run-b'), stopReason: 'error' } }),
     )
     expect(failed.get('run-b')).toEqual({ id: 'run-b', name: 'audit', status: 'error', agentsStarted: 0 })
   })
@@ -47,7 +51,7 @@ describe('durable workflow projection', () => {
     const currentSession = Session.create(SessionId('workflow-current'))
     const foreignSession = Session.create(SessionId('workflow-foreign'))
     const workflows = createWorkflowProjection()
-    const start = event('tool-workflow/run-start', { runId: 'run-a', name: 'audit' })
+    const start = event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-a'), name: 'audit' } })
     expect(projectWorkflowSessionDelivery(
       currentSession,
       foreignSession,
@@ -68,9 +72,9 @@ describe('durable workflow projection', () => {
       currentSession,
       currentSession,
       accepted,
-      event('tool-workflow/agent-start', {
-        runId: 'run-a', seq: 1, label: 'inspect', phase: 'inspect', childId: 'child-a',
-      }, 1),
+      event({ type: 'tool-workflow/agent-start', data: {
+        runId: WorkflowRunId('run-a'), seq: 1, label: 'inspect', phase: 'inspect', childId: SessionId('child-a'),
+      } }, 1),
     )
     expect(member?.get('run-a')).toMatchObject({ agentsStarted: 1, phase: 'inspect' })
     if (member === null) throw new Error('expected current member start to update the row')
@@ -78,7 +82,7 @@ describe('durable workflow projection', () => {
       currentSession,
       currentSession,
       member,
-      event('tool-workflow/run-end', { runId: 'run-a', stopReason: 'completed' }, 2),
+      event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('run-a'), stopReason: 'completed' } }, 2),
     )
     expect(completed?.get('run-a')).toMatchObject({ status: 'completed', agentsStarted: 1 })
   })
@@ -98,22 +102,22 @@ describe('durable workflow projection', () => {
     })
     const current = applyWorkflowSessionEvent(
       createWorkflowProjection(),
-      event('tool-workflow/run-start', { runId: 'run-shared', name: 'parent-run' }),
+      event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-shared'), name: 'parent-run' } }),
     )
     expect(projectWorkflowSessionDelivery(
       parent,
       child,
       current,
-      event('tool-workflow/run-start', { runId: 'run-shared', name: 'child-run' }),
+      event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-shared'), name: 'child-run' } }),
     )).toBeNull()
     expect(current.get('run-shared')?.name).toBe('parent-run')
   })
 
   it('resets a new Session and reconstructs a resumed Session from durable history only', () => {
     const history = [
-      event('tool-workflow/run-start', { runId: 'run-a', name: 'audit' }, 1),
-      event('tool-workflow/agent-start', { runId: 'run-a', seq: 1, phase: '', label: 'one', childId: 'child' }, 2),
-      event('tool-workflow/run-end', { runId: 'run-a', stopReason: 'completed' }, 3),
+      event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-a'), name: 'audit' } }, 1),
+      event({ type: 'tool-workflow/agent-start', data: { runId: WorkflowRunId('run-a'), seq: 1, phase: '', label: 'one', childId: SessionId('child') } }, 2),
+      event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId('run-a'), stopReason: 'completed' } }, 3),
     ]
     const old = foldWorkflowSessionEvents(history)
     expect(old.size).toBe(1)
@@ -125,10 +129,10 @@ describe('durable workflow projection', () => {
 })
 
 it('retains active runs while bounding 2000 completed workflows identically on replay', () => {
-  const events: SessionEvent[] = [event('tool-workflow/run-start', { runId: 'still-running', name: 'active' })]
+  const events: SessionEvent[] = [event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('still-running'), name: 'active' } })]
   for (let id = 0; id < 2000; id++) {
-    events.push(event('tool-workflow/run-start', { runId: String(id), name: '中文🙂' }))
-    events.push(event('tool-workflow/run-end', { runId: String(id), stopReason: id % 2 ? 'completed' : 'cancelled' }))
+    events.push(event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId(String(id)), name: '中文🙂' } }))
+    events.push(event({ type: 'tool-workflow/run-end', data: { runId: WorkflowRunId(String(id)), stopReason: id % 2 ? 'completed' : 'cancelled' } }))
   }
   let live = createWorkflowProjection()
   for (const entry of events) {

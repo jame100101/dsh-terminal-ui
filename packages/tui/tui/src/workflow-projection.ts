@@ -5,68 +5,13 @@
  * @module @deepseek-ai/dsh-tui/src/workflow-projection
  */
 
+import type {} from '@deepseek-ai/dsh-tool-workflow/types'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { WorkflowRow } from './store'
 
 /** Display history only; active runs and the official session log are never evicted. */
 export const MAX_COMPLETED_WORKFLOW_ROWS = 256
 
-interface RunStartData {
-  runId: string
-  name: string
-}
-
-interface AgentStartData {
-  runId: string
-  phase?: string
-}
-
-interface RunEndData {
-  runId: string
-  stopReason: string
-}
-
-type DurableWorkflowEvent =
-  | { type: 'tool-workflow/run-start'; data: RunStartData }
-  | { type: 'tool-workflow/agent-start'; data: AgentStartData }
-  | { type: 'tool-workflow/agent-end'; data: { runId: string } }
-  | { type: 'tool-workflow/run-end'; data: RunEndData }
-
-/** Read the workflow event family without making process-global lifecycle events authoritative. */
-function durableEvent(event: SessionEvent): DurableWorkflowEvent | null {
-  const value = event as unknown as { type?: unknown; data?: unknown }
-  const type = value.type
-  if (typeof type !== 'string' || !type.startsWith('tool-workflow/')) return null
-  if (typeof value.data !== 'object' || value.data === null || Array.isArray(value.data)) return null
-  const data = value.data as Record<string, unknown>
-  if (typeof data.runId !== 'string') return null
-  if (type === 'tool-workflow/run-start' && typeof data.name === 'string') {
-    return { type, data: { runId: data.runId, name: data.name } }
-  }
-  if (type === 'tool-workflow/agent-start') {
-    return {
-      type,
-      data: { runId: data.runId, ...(typeof data.phase === 'string' ? { phase: data.phase } : {}) },
-    }
-  }
-  if (type === 'tool-workflow/agent-end') return { type, data: { runId: data.runId } }
-  if (type === 'tool-workflow/run-end' && typeof data.stopReason === 'string') {
-    return { type, data: { runId: data.runId, stopReason: data.stopReason } }
-  }
-  return null
-}
-
-/** Map a durable workflow stop reason to the TUI row status. */
-function statusFromStopReason(stopReason: string): WorkflowRow['status'] {
-  if (stopReason === 'completed') return 'completed'
-  if (stopReason === 'cancelled') return 'cancelled'
-  return 'error'
-}
-
-/**
- * Create an empty workflow projection.
- * @returns a new projection map.
- */
 export function createWorkflowProjection(): Map<string, WorkflowRow> {
   return new Map()
 }
@@ -82,27 +27,21 @@ export function applyWorkflowSessionEvent(
   current: Map<string, WorkflowRow>,
   event: SessionEvent,
 ): Map<string, WorkflowRow> {
-  const durable = durableEvent(event)
-  if (durable === null) return current
-  const id = durable.data.runId
-  const next = new Map(current)
-  if (durable.type === 'tool-workflow/run-start') {
-    next.set(id, { id, name: durable.data.name, status: 'running', agentsStarted: 0 })
-    return next
+  if (event.type !== 'tool-workflow/run-start' && event.type !== 'tool-workflow/agent-start' && event.type !== 'tool-workflow/run-end') return current
+  const id = event.data.runId
+  if (event.type === 'tool-workflow/run-start') {
+    return new Map(current).set(id, { id, name: event.data.name, status: 'running', agentsStarted: 0 })
   }
   const row = current.get(id)
   if (row === undefined) return current
-  if (durable.type === 'tool-workflow/agent-start') {
-    next.set(id, {
-      ...row,
-      agentsStarted: row.agentsStarted + 1,
-      ...(durable.data.phase === undefined ? {} : { phase: durable.data.phase }),
-    })
-    return next
+  const next = new Map(current)
+  if (event.type === 'tool-workflow/agent-start') {
+    return next.set(id, { ...row, agentsStarted: row.agentsStarted + 1,
+      ...(event.data.phase === undefined ? {} : { phase: event.data.phase }) })
   }
-  if (durable.type === 'tool-workflow/agent-end') return current
+  const reason = event.data.stopReason
   next.delete(id)
-  next.set(id, { ...row, status: statusFromStopReason(durable.data.stopReason) })
+  next.set(id, { ...row, status: reason === 'completed' || reason === 'cancelled' ? reason : 'error' })
   let completed = [...next.values()].filter(entry => entry.status !== 'running').length
   for (const [key, entry] of next) {
     if (completed <= MAX_COMPLETED_WORKFLOW_ROWS) break

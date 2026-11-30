@@ -15,7 +15,9 @@ const activePtys = new Set<nodePty.IPty>()
 
 afterEach(() => {
   for (const pty of activePtys) {
-    try { pty.kill() } catch {}
+    try { pty.kill() } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
+    }
   }
   activePtys.clear()
 })

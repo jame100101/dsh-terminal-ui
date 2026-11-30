@@ -10,15 +10,6 @@ import stringWidth from 'string-width'
 import { graphemes } from './input/editor-state'
 import { lineSelectableWidth, type TranscriptLine } from './viewport'
 
-/** One cell inside the already-windowed transcript lines. */
-export interface TranscriptCell {
-  /** Index into the windowed `lines` array. */
-  lineIndex: number
-  /** 0-based display column inside that line. */
-  column: number
-  line: TranscriptLine
-}
-
 /** A drag-select range in absolute transcript line indices and display columns. */
 export interface TextSelection {
   anchor: { lineIndex: number; column: number }

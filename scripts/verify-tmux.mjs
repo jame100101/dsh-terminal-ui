@@ -74,7 +74,9 @@ try {
   report.error = error instanceof Error ? error.message : String(error)
   throw error
 } finally {
-  try { invoke('kill-server') } catch {}
+  try { invoke('kill-server') } catch (error) {
+    if (!/no server running|no such file or directory|failed to connect/i.test(String(error.stderr))) throw error
+  }
   rmSync(directory, { recursive: true, force: true })
   mkdirSync(resolve(root, '.artifacts/evidence'), { recursive: true })
   writeFileSync(resolve(root, '.artifacts/evidence/followup-tmux.json'), `${JSON.stringify(report, null, 2)}\n`)

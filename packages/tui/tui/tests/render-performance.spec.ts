@@ -11,7 +11,8 @@ import { createElement } from 'react'
 import { render } from 'ink'
 import xtermHeadless from '@xterm/headless'
 import { expect, it } from 'vitest'
-import { App, type TuiHost } from '../src/render'
+import { renderHost } from './fixtures/render-host'
+import { App } from '../src/render'
 import { createTuiStore } from '../src/store'
 import { initialState } from '../src/fold'
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -48,12 +49,12 @@ it('measures real App input paint, ANSI volume and backpressure recovery', { tim
         inventory: { namespaces: [], credentials: [], inspectProviders: 0 }, presets: [], currentPreset: undefined },
     })
     // No host execution is exercised; unexpected backend actions fail this benchmark.
-    const host = new Proxy({ listSessionReferences: async () => [], syncImageChips: (_before: string, after: string) => after }, {
+    const host = new Proxy(renderHost(), {
       get(target, key) {
-        if (key in target) return target[key as keyof typeof target]
+        if (key === 'listSessionReferences' || key === 'syncImageChips') return target[key]
         return () => { throw new Error(`Unexpected synthetic host action: ${String(key)}`) }
       },
-    }) as unknown as TuiHost
+    })
     const screen = () => Array.from({ length: terminal.rows }, (_, row) => terminal.buffer.active.getLine(row)?.translateToString(true) ?? '').join('\n')
     const waitPaint = (text: string, action: () => void): Promise<number> => new Promise((resolve, reject) => {
       const started = performance.now()

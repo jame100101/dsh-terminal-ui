@@ -1,6 +1,6 @@
 import { parseExactBundleSpec } from './controller/plugin-updates'
 import { useCommittedCallback } from './committed-callback'
-import { KeybindingResolver, keybindingCommand, type KeybindingConfig } from './keybindings'
+import { KeybindingResolver, keybindingCommand, type InputKey, type KeybindingConfig } from './keybindings'
 import { fallbackToolLabel } from './tool-label'
 import { buildStatusLine } from './statusline'
 import { layoutPanelRows, panelActionIndex } from './panel-layout'
@@ -30,7 +30,7 @@ import { resolve } from 'node:path'
 import {
   Box, Text, measureElement, render, useAnimation, useApp, useCursor, useInput, usePaste, useStdout,
 } from 'ink'
-import type { DOMElement, Key } from 'ink'
+import type { DOMElement } from 'ink'
 import stringWidth from 'string-width'
 import { projectCallCard, projectResultCard } from './card-project'
 import { csiTailKey, escapeArbiter, syntheticKey } from './csi-arbiter'
@@ -1855,10 +1855,11 @@ function ImeTextInput(props: {
   }, [props.onPasteText, replaceSelection])
 
   useInput(
-    (input, key) => {
-      const translated = keyResolver.current.resolve(props.keybindings, 'Chat', input, key)
+    (input, rawKey) => {
+      const translated = keyResolver.current.resolve(props.keybindings, 'Chat', input, rawKey)
       if (translated === null || keybindingCommand(translated.key)) return
-      input = translated.input; key = translated.key as unknown as Key
+      input = translated.input
+      let key = translated.key
       const mouse = parseMouseReport(input)
       if (mouse !== null) {
         if ((mouse.button & 64) !== 0) return
@@ -3547,7 +3548,7 @@ export function App(props: {
     setSettingsTop(current => first >= current + panelListHeight ? first - panelListHeight + 1 : Math.min(current, first))
   }, [panelOpen, panelListHeight, settingsRows, settingsSelClamped])
 
-  const loadSource = useCommittedCallback(async (callId: string, offset = 0, fresh = false): Promise<void> => {
+  const loadSource = useCommittedCallback(async (callId: string, offset: number = 0, fresh: boolean = false): Promise<void> => {
     if (callId === '' ? props.host.readSessionSource === undefined : props.host.readToolSource === undefined) { setNotice('Source API unavailable'); return }
     const generation = ++sourceRequest.current
     const sessionId = props.store.getSnapshot().sessionId
@@ -3566,7 +3567,7 @@ export function App(props: {
   })
 
   // ── command routing ───────────────────────────────────────────────────
-  const openPanel = useCommittedCallback((kind: PanelKind, settingsPageArg: SettingsPageId = 'general', filter?: string, sheet = false): void => {
+  const openPanel = useCommittedCallback((kind: PanelKind, settingsPageArg: SettingsPageId = 'general', filter?: string, sheet: boolean = false): void => {
     setPanel({
       sheet,
       kind,
@@ -3916,7 +3917,7 @@ export function App(props: {
     setNotice('')
   })
 
-  const submit = useCommittedCallback((value: string, steer = false): void => {
+  const submit = useCommittedCallback((value: string, steer: boolean = false): void => {
     if (imageIntakes.current.size > 0) {
       setNotice(locale === 'zh' ? '图片正在保存，请完成后发送；草稿已保留。' : 'Images are being saved; wait before sending. Draft retained.')
       return
@@ -4093,7 +4094,7 @@ export function App(props: {
     })
   })
 
-  const submitComposer = useCommittedCallback((value: string, steer = false): void => {
+  const submitComposer = useCommittedCallback((value: string, steer: boolean = false): void => {
     if (pluginEdit !== null) {
       commitPluginEdit()
       return
@@ -4220,21 +4221,21 @@ export function App(props: {
         const next = snapshot.settings?.general.busyEnter === 'steer' ? 'queue' : 'steer'
         void props.host.updateSetting({ busyEnter: next }).then(() => {
           setNotice(copy.busyEnterChanged(next))
-        }).catch(() => {})
+        }).catch(error => setNotice(redactDisplayText(String(error))))
         return
       }
       case 'toggle-thinking': {
         const next = snapshot.settings?.general.thinking === 'expanded' ? 'collapsed' : 'expanded'
         void props.host.updateSetting({ thinking: next }).then(() => {
           setNotice(copy.thinkingChanged(next))
-        }).catch(() => {})
+        }).catch(error => setNotice(redactDisplayText(String(error))))
         return
       }
       case 'toggle-locale': {
         const next = snapshot.settings?.general.locale === 'en' ? 'zh' : 'en'
         void props.host.updateSetting({ locale: next }).then(() => {
           setNotice(copy.localeChanged(next))
-        }).catch(() => {})
+        }).catch(error => setNotice(redactDisplayText(String(error))))
         return
       }
       case 'select-model': {
@@ -4411,7 +4412,7 @@ export function App(props: {
     })
   })
 
-  const handlePanelKey = useCommittedCallback((input: string, key: Key): boolean => {
+  const handlePanelKey = useCommittedCallback((input: string, key: InputKey): boolean => {
     // Escape is intercepted upstream and routed through the debounced
     // handleEscape, so only Enter and non-escape panel keys arrive here.
     const isEnter = input.includes('\r') || input.includes('\n') || key.return
@@ -4624,18 +4625,19 @@ export function App(props: {
   }, [stopSelectScroll])
 
   const appKeyResolver = useRef(new KeybindingResolver())
-  useInput((input, key) => {
+  useInput((input, rawKey) => {
     // Only navigation is remappable in list panels; confirmations and editors
     // retain their fixed keys, including when a panel remains visible behind them.
     const protectedInput = pendingApproval !== null || pendingQuestion !== null || editingSetting
       || pluginUpgrade !== null || settingsConfirm !== null || permissionPresetConfirm !== null || jobStopConfirm
     const bindingContext = protectedInput ? 'Protected' : !panelOpen ? 'Chat'
       : panel?.kind === 'settings' ? 'Settings' : panel?.kind === 'sessions' ? 'SessionPicker' : 'Protected'
-    const translated = appKeyResolver.current.resolve(snapshot.keybindings, bindingContext, input, key)
+    const translated = appKeyResolver.current.resolve(snapshot.keybindings, bindingContext, input, rawKey)
     if (translated === null) return
     const command = keybindingCommand(translated.key)
     if (command) { executeCommand(command); return }
-    input = translated.input; key = translated.key as unknown as Key
+    input = translated.input
+    let key = translated.key
     if (key.ctrl && input.toLowerCase() === 's' && snapshot.settings?.general.keymap === 'claude-fullscreen'
       && !panelOpen && pendingApproval === null && pendingQuestion === null) {
       if (imageIntakes.current.size > 0 || externalEditor.current !== null) { setNotice('Wait for draft resource intake'); return }
@@ -5413,9 +5415,7 @@ export async function runInk(store: TuiStore, host: TuiHost): Promise<void> {
   } finally {
     try {
       instance.unmount()
-    } catch {
-      // Ink may already have unmounted after useApp().exit().
-    }
+    } catch (error) { exitError ??= error }
     try {
       // Ink discards effect-cleanup output while leaving the alternate screen,
       // so the terminal owner repeats the app-owned mouse-mode reset afterward.
@@ -5425,8 +5425,8 @@ export async function runInk(store: TuiStore, host: TuiHost): Promise<void> {
           else reject(error)
         })
       })
-    } catch {
-      // Process shutdown may close stdout before the mouse reset is written.
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED'))) exitError ??= error
     }
   }
   if (exitError !== undefined) throw exitError
