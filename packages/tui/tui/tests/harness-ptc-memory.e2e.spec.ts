@@ -56,6 +56,19 @@ describe('official PTC retained worker state', () => {
       expect(await run('typeof parityMemory', owner)).toMatchObject({ value: 'undefined' })
     } finally { await runtime.release(owner); await runtime.release(other) }
   }, 30_000)
+  it('reports an active async exception and reuses the owner’s worker on the next evaluation', async () => {
+    const runtime = ctx.ptcRuntime
+    const stateOwner = {}
+    const run = (program: string) => runtime.run(runtime.resolve({ program, stateOwner, cwd: workspace, bindings: [] }))
+    try {
+      expect(await run('var kept = 41; kept')).toMatchObject({ value: 41 })
+      const failed = await run('Promise.reject(new Error("async fixture")); await new Promise(() => {})')
+      expect(failed.error?.message).toContain('async fixture')
+      expect(await run('kept + 1')).toMatchObject({ value: 42 })
+    } finally {
+      await runtime.release(stateOwner)
+    }
+  }, 30_000)
   it('replaces an unresponsive worker with an empty worker for the same owner', async () => {
     const runtime = ctx.ptcRuntime
     const owner = {}

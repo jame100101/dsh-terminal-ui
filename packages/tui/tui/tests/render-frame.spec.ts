@@ -251,6 +251,7 @@ interface Mounted {
   capture: Capture
   stdin: ReturnType<typeof fakeStdin>
   unmount: () => void
+  flush: () => Promise<void>
   /** Write input, then settle React effects and Ink's frame write. */
   type(text: string): Promise<void>
 }
@@ -343,7 +344,15 @@ async function mount(nodes: readonly TuiNode[] = [], hostOverrides: Partial<TuiH
     await instance.waitUntilRenderFlush()
   }
   await settle()
-  return { store, capture, stdin, unmount: () => instance.unmount(), type: async (text) => { stdin.write(text); await settle() } }
+  return {
+    store, capture, stdin,
+    unmount: () => instance.unmount(),
+    flush: instance.waitUntilRenderFlush,
+    type: async (text) => {
+      stdin.write(text)
+      await settle()
+    },
+  }
 }
 
 describe('Claude terminal appearance frame', () => {
@@ -1302,7 +1311,7 @@ describe('Ink 7 full-screen render', () => {
 
   it('anchors the same history content through growth above, collapse, resize, and streaming append', async () => {
     const nodes: TuiNode[] = Array.from({ length: 70 }, (_, id) => ({ kind: 'user', id, text: `anchor-row-${id}` }))
-    const { store, capture, unmount, type } = await mount(nodes)
+    const { store, capture, unmount, type, flush } = await mount(nodes)
     const firstVisible = () => lastFrameLines(capture).map(line => /anchor-row-\d+/.exec(line)?.[0]).find(Boolean)
     try {
       await type('\x1b[5~')
@@ -1313,19 +1322,21 @@ describe('Ink 7 full-screen render', () => {
       let snapshot = store.getSnapshot()
       store.set({ ...snapshot, version: snapshot.version + 1,
         nodes: [{ ...nodes[0]!, text: `anchor-row-0\n${'expanded details\n'.repeat(35)}` } as TuiNode, ...nodes.slice(1)] })
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await flush()
       expect(firstVisible()).toBe(anchor)
       snapshot = store.getSnapshot()
       store.set({ ...snapshot, version: snapshot.version + 1, nodes })
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await flush()
       expect(firstVisible()).toBe(anchor)
       capture.columns = 80; capture.rows = 24; capture.emit('resize')
-      await new Promise(resolve => setTimeout(resolve, 120))
-      expect(firstVisible()).toBe(anchor)
+      await expect.poll(async () => {
+        await flush()
+        return firstVisible()
+      }).toBe(anchor)
       snapshot = store.getSnapshot()
       store.set({ ...snapshot, version: snapshot.version + 1, busy: true,
         live: { text: 'new stream\n'.repeat(20), think: '', thinkSince: null } })
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await flush()
       expect(firstVisible()).toBe(anchor)
     } finally { unmount() }
   })
