@@ -8,15 +8,16 @@ A keyboard-driven terminal frontend for DeepSeek Harness. [中文](README.zh.md)
 
 | dsh-tui | Official dsh | Node.js | npm dist-tag |
 | --- | --- | --- | --- |
-| `0.4.0-alpha.1` | `0.2.3-alpha.3` | `^24.22.3` or `>=26.13.1` | `alpha` (planned) |
+| `0.4.0-alpha.2` | `0.2.3-alpha.4` | `^24.22.3` or `>=26.13.1` | `alpha` |
+| `0.4.0-alpha.1` | `0.2.3-alpha.3` | `^24.22.3` or `>=26.13.1` | — |
 
 ## Quick start
 
-Use a Node.js version in the table. The registry install below becomes available when the plugin is published.
+Use a supported Node.js version and run these commands from your project directory.
 
 ```sh
-npm install --global @deepseek-ai/dsh@0.2.3-alpha.3
-dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.1
+npm install --global @deepseek-ai/dsh@0.2.3-alpha.4
+dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.2
 dsh --profile tui
 ```
 

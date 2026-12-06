@@ -2,11 +2,11 @@
 
 官方 DeepSeek Harness 的终端界面插件包与可选启动器。[English](README.md)
 
-`0.4.0-alpha.1` 适配 `@deepseek-ai/dsh@0.2.3-alpha.3`，要求 Node.js `^24.22.3 || >=26.13.1`。alpha 发布后，将插件安装到实际运行它的 profile。
+`0.4.0-alpha.2` 适配 `@deepseek-ai/dsh@0.2.3-alpha.4`，要求 Node.js `^24.22.3 || >=26.13.1`。将插件安装到实际运行它的 profile。
 
 ```sh
-npm install --global @deepseek-ai/dsh@0.2.3-alpha.3
-dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.1
+npm install --global @deepseek-ai/dsh@0.2.3-alpha.4
+dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.2
 dsh --profile tui
 ```
 

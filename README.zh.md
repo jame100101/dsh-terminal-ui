@@ -8,15 +8,16 @@ DeepSeek Harness 的键盘驱动终端前端。[English](README.md)
 
 | dsh-tui | 官方 dsh | Node.js | npm dist-tag |
 | --- | --- | --- | --- |
-| `0.4.0-alpha.1` | `0.2.3-alpha.3` | `^24.22.3` 或 `>=26.13.1` | `alpha`（计划发布） |
+| `0.4.0-alpha.2` | `0.2.3-alpha.4` | `^24.22.3` 或 `>=26.13.1` | `alpha` |
+| `0.4.0-alpha.1` | `0.2.3-alpha.3` | `^24.22.3` 或 `>=26.13.1` | — |
 
 ## 快速开始
 
-前置条件为表中的 Node.js 版本。插件发布到 npm 后，可在项目目录执行以下命令。
+使用表中支持的 Node.js 版本，在项目目录执行以下命令。
 
 ```sh
-npm install --global @deepseek-ai/dsh@0.2.3-alpha.3
-dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.1
+npm install --global @deepseek-ai/dsh@0.2.3-alpha.4
+dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.2
 dsh --profile tui
 ```
 

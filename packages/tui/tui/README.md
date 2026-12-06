@@ -1,6 +1,6 @@
 # @deepseek-ai/dsh-tui
 
-Private workspace implementation of the terminal surface shipped in `@jame100101/dsh-tui@0.4.0-alpha.1`. [中文](README.zh.md)
+Private workspace implementation of the terminal surface shipped in `@jame100101/dsh-tui@0.4.0-alpha.2`. [中文](README.zh.md)
 
 The host entry creates and restores session-scoped agents through the public Harness SDK. It projects session events, pending approvals, model selection and owner-scoped jobs into the TUI store. React and Ink render that store for a terminal. The pipe entry folds the same session history into plain text.
 
