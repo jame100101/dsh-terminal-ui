@@ -150,7 +150,7 @@
 - id: tool-web
   disabled: true
 
-# Official alpha.3 declarative presets are staged from public npm exports.
+# Official alpha.4 declarative presets are staged from public npm exports.
 - id: tool-plugin-manager
   disabled: true
 

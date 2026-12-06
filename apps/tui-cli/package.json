@@ -1,6 +1,6 @@
 {
   "name": "@jame100101/dsh-tui",
-  "version": "0.4.0-alpha.1",
+  "version": "0.4.0-alpha.2",
   "description": "Out-of-tree terminal UI plugin and thin launcher for the official DeepSeek Harness",
   "private": true,
   "publishConfig": {
@@ -31,7 +31,7 @@
     "commander": "15.0.0"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh": "0.2.3-alpha.4",
     "ink": "7.1.1",
     "node-pty": "1.2.0-beta.15"
   },

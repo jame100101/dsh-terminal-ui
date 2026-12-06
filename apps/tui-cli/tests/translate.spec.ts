@@ -135,7 +135,7 @@ describe('resolveDshBinPath', () => {
 
   it('reports the required official package when no dsh is configured', () => {
     expect(() => resolveDshBinPath({ PATH: '' }))
-      .toThrow(/install @deepseek-ai\/dsh@0\.2\.3-alpha\.3 or set DSH_BIN/u)
+      .toThrow(/install @deepseek-ai\/dsh@0\.2\.3-alpha\.4 or set DSH_BIN/u)
   })
 })
 
@@ -149,7 +149,7 @@ describe('tui profile check', () => {
     try {
       await expect(missingTuiProfileMessage(officialDshEnv.DSH_BIN, { DSH_HOME: home })).resolves.toBe(
         'the tui profile does not have @jame100101/dsh-tui installed\n\n'
-        + 'Run:\n\n  dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.1',
+        + 'Run:\n\n  dsh plugin --profile tui add @jame100101/dsh-tui@0.4.0-alpha.2',
       )
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -237,7 +237,7 @@ describe('POSIX symlink resolution', () => {
     try {
       const officialRoot = join(dir, 'lib/node_modules/@deepseek-ai/dsh')
       mkdirSync(join(officialRoot, 'lib'), { recursive: true })
-      writeFileSync(join(officialRoot, 'package.json'), JSON.stringify({ version: '0.2.3-alpha.3' }))
+      writeFileSync(join(officialRoot, 'package.json'), JSON.stringify({ version: '0.2.3-alpha.4' }))
       const officialJs = join(officialRoot, 'lib/bin.js')
       writeFileSync(officialJs, '#!/usr/bin/env node\n')
       const officialBinDir = join(dir, 'bin')

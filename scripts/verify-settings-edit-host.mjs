@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile, realpath } from 'node:fs/promises'
 import { dirname, join, resolve, basename } from 'node:path'
 import { createRequire } from 'node:module'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import * as nodePty from 'node-pty'
 import xterm from '@xterm/headless'
 const [evidencePath, outputPath] = process.argv.slice(2)
@@ -12,7 +12,7 @@ const evidence = JSON.parse(await readFile(evidencePath, 'utf8'))
 const clean = await realpath(evidence.clean)
 const home = await realpath(evidence.dshHome)
 assert(basename(clean).startsWith('dsh-official-clean-') && basename(home).startsWith('dsh-official-home-'), 'only a generated clean-room installation is supported')
-assert.equal(evidence.installedDsh, '0.2.3-alpha.3')
+assert.equal(evidence.installedDsh, '0.2.3-alpha.4')
 const require = createRequire(join(clean, 'package.json'))
 const manifestPath = require.resolve('@deepseek-ai/dsh/package.json')
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
@@ -42,7 +42,7 @@ try {
   await waitFor(screen => screen.join('\n').includes('DEEPSEEK_API_KEY'), 'credential reference')
   pty.write('DEEPSEEK_API_KEY'); await delay(300); pty.write('\r')
   await waitFor(screen => screen.some(line => line.includes('输入 API Key') || line.includes('Enter API key')), 'credential editor')
-  const secret = 'sk-dsh-ui-fixture-not-valid-000000000000'
+  const secret = `sk-test-${randomUUID()}`
   pty.write(secret)
   await waitFor(screen => screen.join('\n').includes('••••'), 'masked credential input')
   assert(!raw.includes(secret), 'secret must never enter terminal output')

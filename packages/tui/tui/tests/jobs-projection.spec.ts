@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './fixtures/session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobView } from '@deepseek-ai/dsh-jobs'
 import { jobsChangeVisibleTo, projectJobsRows } from '../src/jobs-projection'
 
 function agent(id: string) {
-  const session = Session.create(SessionId(id))
+  const session = createTestSession(SessionId(id))
   return { id: session.header.id, session }
 }
 

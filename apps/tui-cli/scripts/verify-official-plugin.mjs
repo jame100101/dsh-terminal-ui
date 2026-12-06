@@ -21,7 +21,7 @@ const require = createRequire(import.meta.url)
 const pty = require('node-pty')
 const { Terminal } = require('@xterm/headless')
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const DSH_VERSION = '0.2.3-alpha.3'
+const DSH_VERSION = '0.2.3-alpha.4'
 const PLUGIN_NAME = '@jame100101/dsh-tui'
 const BUNDLES = ['@deepseek-ai/dsh-base', PLUGIN_NAME]
 

@@ -20,14 +20,14 @@ const wrapperRequire = createRequire(join(pkgDir, 'package.json'))
 const workspaceManifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-const HARNESS = '0.2.3-alpha.3'
+const HARNESS = '0.2.3-alpha.4'
 import { PRESET_NAMES, terminalPresetSource } from './preset-assets.mjs'
 const sourceRequire = createRequire(join(root, 'package.json'))
 const INK_PATCH = 'patches/ink@7.1.1.patch'
 const PEERS = {
-  '@deepseek-ai/cordis': '4.2.0-alpha.2',
-  '@deepseek-ai/cordis-plugin-loader': '1.2.0-alpha.2',
-  '@deepseek-ai/schemastery': '3.20.0-alpha.2',
+  '@deepseek-ai/cordis': '4.2.0-alpha.3',
+  '@deepseek-ai/cordis-plugin-loader': '1.2.0-alpha.3',
+  '@deepseek-ai/schemastery': '3.20.0-alpha.3',
   '@deepseek-ai/dsh-agent': HARNESS,
   '@deepseek-ai/dsh-agent-default-model': HARNESS,
   '@deepseek-ai/dsh-agent-preset-registry': HARNESS,

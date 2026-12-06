@@ -18,7 +18,7 @@ for (const path of manifests) {
     for (const [name, version] of Object.entries(manifest[field] ?? {})) {
       assert(!/^(workspace|file|link):/.test(version), `${path}: ${name} uses ${version}`)
       if (name.startsWith('@deepseek-ai/dsh') && name !== '@deepseek-ai/dsh-tui') {
-        assert.equal(version, '0.2.3-alpha.3', `${name} version drift`)
+        assert.equal(version, '0.2.3-alpha.4', `${name} version drift`)
       }
       declared.add(name)
     }
@@ -27,7 +27,7 @@ for (const path of manifests) {
 // Catch stale auto-installed peers after a Harness upgrade, not only direct pins.
 const lock = readFileSync(resolve(root, 'pnpm-lock.yaml'), 'utf8')
 for (const match of lock.matchAll(/['\"]?(@deepseek-ai\/dsh[^\s'\"@]*)@([^(:\s'\"]+)/g)) {
-  assert.equal(match[2], '0.2.3-alpha.3', `lockfile contains stale Harness runtime: ${match[1]}@${match[2]}`)
+  assert.equal(match[2], '0.2.3-alpha.4', `lockfile contains stale Harness runtime: ${match[1]}@${match[2]}`)
 }
 const rootManifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 assert.deepEqual(rootManifest.workspaces, ['packages/tui/tui', 'apps/tui-cli'])

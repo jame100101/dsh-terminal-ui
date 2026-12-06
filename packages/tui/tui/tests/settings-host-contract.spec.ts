@@ -17,7 +17,7 @@ const localRequire = createRequire(localUrl)
 const { createLaunchEnvironmentSnapshot } = await import(pathToFileURL(localRequire.resolve('@deepseek-ai/dsh-launch-environment')).href)
 const empty = (): SettingsData => ({ general: { busyEnter: 'queue', thinking: 'collapsed', theme: 'dark', locale: 'en' }, models: { providers: [], credentials: [] }, plugins: [], configs: {}, inventory: { namespaces: [], credentials: [], inspectProviders: 0 }, presets: [], currentPreset: undefined })
 
-describe('settings against the official alpha.3 host', () => {
+describe('settings against the official alpha.4 host', () => {
   it('shows managed > process > project > user credential sources without mutating environment or exposing values', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-credential-contract-'))
     const ctx = new Context()

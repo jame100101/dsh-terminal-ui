@@ -59,16 +59,16 @@ async function resolveRequiredTuiReasoning(
   const llm = ctx.get('llm')
   if (llm === undefined) {
     throwIfAborted(signal)
-    return { effort: selection.reasoningEffort === undefined ? undefined : String(selection.reasoningEffort), levels: [] }
+    return { effort: selection.reasoningEffort, levels: [] }
   }
   const resolved = await llm.resolveModelInfo(selection.provider, selection.model, signal)
   throwIfAborted(signal)
   const reasoning = resolved.reasoning
+  const hideOff = (selection.provider === 'deepseek-official' || selection.provider === 'deepseek-account')
+    && reasoning?.defaultEffort !== 'off'
   return {
-    effort: selection.reasoningEffort === undefined
-      ? reasoning?.defaultEffort === undefined ? undefined : String(reasoning.defaultEffort)
-      : String(selection.reasoningEffort),
-    levels: reasoning?.efforts.map(info => String(info.id)) ?? [],
+    effort: selection.reasoningEffort ?? reasoning?.defaultEffort,
+    levels: reasoning?.efforts.filter(info => !hideOff || info.id !== 'off').map(info => info.id) ?? [],
   }
 }
 
@@ -90,7 +90,7 @@ export async function resolveTuiReasoning(
     return await resolveRequiredTuiReasoning(ctx, selection, signal)
   } catch (_error) {
     throwIfAborted(signal)
-    return { effort: selection.reasoningEffort === undefined ? undefined : String(selection.reasoningEffort), levels: [] }
+    return { effort: selection.reasoningEffort, levels: [] }
   }
 }
 
@@ -128,11 +128,7 @@ export async function prepareTuiResume(
     handle = await ctx.agents.resume({
       resumeSessionId: sessionId,
       ...(signal === undefined ? {} : { signal }),
-      agentOptions: {
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
-      },
+      agentOptions: selection,
       setup: async (agentCtx) => {
         installModelSelection(agentCtx)
         if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)
@@ -144,7 +140,9 @@ export async function prepareTuiResume(
       // silently recompose this migrated Session under a different preset.
       handle.agent.session.append('agent-preset/selected', { agentPreset: preset.id })
     }
-    return { handle, selection, reasoning, events: handle.agent.session.snapshotEvents() }
+    const events = await handle.agent.session.readEvents()
+    throwIfAborted(signal)
+    return { handle, selection, reasoning, events }
   } catch (error) {
     if (handle !== undefined) {
       try {

@@ -94,7 +94,7 @@ export async function createTuiAgent(
   const handle = await ctx.agents.create({
     sessionId: SessionId(`session-${randomUUID()}`),
     meta: { cwd, ...(preset.kind === 'preset' ? { agentPreset: preset.id } : {}) },
-    agentOptions: { provider: selection.provider, model: selection.model },
+    agentOptions: selection,
     setup: async (agentCtx) => {
       installModelSelection(agentCtx)
       if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)

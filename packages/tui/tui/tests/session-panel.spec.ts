@@ -1,12 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { Session, SessionSeq, SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionSeq, SessionId } from '@deepseek-ai/dsh-session'
 import { loadSessionRows, SessionTitleCache, MAX_CACHED_SESSION_TITLES } from '../src/harness/session-panel'
 
 type TitleBatch = Awaited<ReturnType<SessionQueryEngine['readTitleSnapshots']>>
 
 function observed(id: SessionId, title?: string): TitleBatch[number] {
-  const session = Session.create(id).header
+  const session = buildSessionHeader(id)
   return { sessionId: id, status: 'fulfilled', value: { session, ...(title === undefined ? {} : {
     title: { title, source: { kind: 'user' }, messageSeqs: [], eventSeq: SessionSeq(0), updatedAt: 1 },
   }) } }
@@ -14,7 +14,7 @@ function observed(id: SessionId, title?: string): TitleBatch[number] {
 
 function fixture(count = 60) {
   const records = Array.from({ length: count }, (_, index) => ({
-    header: { ...Session.create(SessionId(`s${index}`)).header, createdAt: count - index }, live: index === 0, persisted: true,
+    header: buildSessionHeader(SessionId(`s${index}`), { createdAt: count - index }), live: index === 0, persisted: true,
   }))
   const readTitleSnapshots = vi.fn(async (ids: readonly SessionId[], signal?: AbortSignal): Promise<TitleBatch> => {
     signal?.throwIfAborted()

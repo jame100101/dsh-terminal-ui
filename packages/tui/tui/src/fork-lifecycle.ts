@@ -60,11 +60,7 @@ export async function createForkAgent(ctx: Context, input: ForkAgentInput): Prom
       isSeeded: true,
       ...(preset.kind === 'preset' ? { agentPreset: preset.id } : {}),
     },
-    agentOptions: {
-      provider: input.selection.provider,
-      model: input.selection.model,
-      ...(input.selection.reasoningEffort === undefined ? {} : { reasoningEffort: input.selection.reasoningEffort }),
-    },
+    agentOptions: input.selection,
     setup: async (agentCtx) => {
       installModelSelection(agentCtx)
       if (preset.kind === 'preset') await preset.service.mount(agentCtx, preset.id)
@@ -81,7 +77,7 @@ export async function createForkAgent(ctx: Context, input: ForkAgentInput): Prom
  * @returns the persisted child id, or null when no completed turn exists.
  */
 export async function createForkArtifact(ctx: Context, input: ForkArtifactInput): Promise<SessionId | null> {
-  const events = input.source.session.snapshotEvents()
+  const events = await input.source.session.readEvents()
   const cut = forkCutPoint(events, input.atSeq)
   if (cut === null) return null
   const seed = events.slice(0, cut)

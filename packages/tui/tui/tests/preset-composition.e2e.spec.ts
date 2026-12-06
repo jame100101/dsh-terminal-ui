@@ -12,7 +12,7 @@ import { boot, createRuntimeResolution, PluginPackages, loadOverlayPatches } fro
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import type { JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import { ToolCallId, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { foldRequestHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { WorkflowRunId } from '@deepseek-ai/dsh-workflow'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -21,7 +21,7 @@ import { createForkAgent, createForkArtifact } from '../src/fork-lifecycle'
 import { projectJobsRows, subscribeVisibleJobs } from '../src/jobs-projection'
 import { pluginInventoryEntries, profilePatchEntry } from '../src/patch-toggle'
 import { applyTuiPreset, createTuiAgent, recordedPreset, resolveTuiPreset, SessionPresetQueue } from '../src/preset-lifecycle'
-import { prepareTuiResume, replayTuiResumeOrDispose } from '../src/resume-lifecycle'
+import { prepareTuiResume, replayTuiResumeOrDispose, resolveTuiReasoning } from '../src/resume-lifecycle'
 import {
   createWorkflowProjection, foldWorkflowSessionEvents, projectWorkflowSessionDelivery,
 } from '../src/workflow-projection'
@@ -149,8 +149,11 @@ describe('shipped TUI preset composition', () => {
   })
 
   it('resolves the configured default before creation and records the mounted id in the header', async () => {
-    const created = await createTuiAgent(ctx, workspace)
+    const selection = { ...ctx.agentDefaultModel.currentSelection(), reasoningEffort: ReasoningEffortId('high') }
+    const readDefault = vi.spyOn(ctx.agentDefaultModel, 'currentSelection').mockReturnValueOnce(selection)
+    const created = await createTuiAgent(ctx, workspace).finally(() => readDefault.mockRestore())
     try {
+      expect(created.agent.model.current()).toEqual(selection)
       const expected = (await ctx.agentPresets.resolve(undefined)).id
       expect(created.presetId).toBe(expected)
       expect(created.agent.session.header.agentPreset).toBe(expected)
@@ -160,6 +163,29 @@ describe('shipped TUI preset composition', () => {
       expect(await skillNames(ctx, created.agent, workspace)).toContain(localSkill)
     } finally {
       await created.handle.dispose()
+    }
+  })
+
+  it.each([
+    { provider: 'deepseek-account', defaultEffort: 'high', levels: ['low', 'high', 'max'] },
+    { provider: 'deepseek-official', defaultEffort: 'high', levels: ['low', 'high', 'max'] },
+    { provider: 'deepseek-official', defaultEffort: 'off', levels: ['off', 'low', 'high', 'max'] },
+    { provider: 'gateway', defaultEffort: 'high', levels: ['off', 'low', 'high', 'xhigh'] },
+  ])('offers the picker levels for $provider with default $defaultEffort and retains a saved Off', async ({ provider, defaultEffort, levels }) => {
+    const model = 'fixture'
+    const efforts = ['off', 'low', 'high', provider === 'gateway' ? 'xhigh' : 'max']
+    const readInfo = vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValueOnce({
+      provider, id: model, name: model,
+      reasoning: {
+        defaultEffort: ReasoningEffortId(defaultEffort),
+        efforts: efforts.map(name => ({ id: ReasoningEffortId(name), name })),
+      },
+    })
+    try {
+      expect(await resolveTuiReasoning(ctx, { provider, model, reasoningEffort: ReasoningEffortId('off') }))
+        .toEqual({ effort: 'off', levels })
+    } finally {
+      readInfo.mockRestore()
     }
   })
 
@@ -434,7 +460,7 @@ describe('shipped TUI preset composition', () => {
         model: 'model-a',
         reasoningEffort: 'high',
       })
-      expect(foldRequestHeader(child.handle.agent.session.snapshotEvents())?.config).toMatchObject({
+      expect(child.handle.agent.session.requestHeader()?.config).toMatchObject({
         provider: 'fork-route-a',
         model: 'model-a',
         reasoningEffort: 'high',
@@ -508,7 +534,7 @@ describe('shipped TUI preset composition', () => {
       expect(adapter.requests.at(-1)).toMatchObject({
         provider: 'resume-route-a', model: 'model-a', reasoningEffort: 'high',
       })
-      expect(foldRequestHeader(resumed.handle.agent.session.snapshotEvents())?.config).toMatchObject({
+      expect(resumed.handle.agent.session.requestHeader()?.config).toMatchObject({
         provider: 'resume-route-a', model: 'model-a', reasoningEffort: 'high',
       })
     } finally {

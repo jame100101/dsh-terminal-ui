@@ -1,7 +1,7 @@
-import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './fixtures/session'
 import { describe, expect, it } from 'vitest'
 import { WorkflowRunId } from '@deepseek-ai/dsh-workflow/types'
-import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   MAX_COMPLETED_WORKFLOW_ROWS, applyWorkflowSessionEvent, createWorkflowProjection, foldWorkflowSessionEvents, projectWorkflowSessionDelivery,
@@ -48,8 +48,8 @@ describe('durable workflow projection', () => {
   })
 
   it('fences live durable delivery by exact current Session identity', () => {
-    const currentSession = Session.create(SessionId('workflow-current'))
-    const foreignSession = Session.create(SessionId('workflow-foreign'))
+    const currentSession = createTestSession(SessionId('workflow-current'))
+    const foreignSession = createTestSession(SessionId('workflow-foreign'))
     const workflows = createWorkflowProjection()
     const start = event({ type: 'tool-workflow/run-start', data: { runId: WorkflowRunId('run-a'), name: 'audit' } })
     expect(projectWorkflowSessionDelivery(
@@ -90,10 +90,8 @@ describe('durable workflow projection', () => {
   it('rejects a subagent Session stream even when its run id collides with the current projection', () => {
     const parentId = SessionId('workflow-parent')
     const childId = SessionId('workflow-child')
-    const parent = Session.create(parentId)
-    const child = Session.create(childId, undefined, {
-      version: SESSION_FORMAT_VERSION,
-      id: childId,
+    const parent = createTestSession(parentId)
+    const child = createTestSession(childId, {
       createdAt: 2,
       isSeeded: false,
       origin: 'subagent',

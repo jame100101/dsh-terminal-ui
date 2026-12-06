@@ -150,7 +150,7 @@ export function parseDshTuiArgs(argv, streams = { stdout: process.stdout, stderr
 }
 
 /** Harness versions this plugin-mode launcher will spawn. */
-export const COMPATIBLE_DSH_VERSIONS = Object.freeze(['0.2.3-alpha.3'])
+export const COMPATIBLE_DSH_VERSIONS = Object.freeze(['0.2.3-alpha.4'])
 
 /**
  * Whether a dsh package version is in the plugin-mode compatibility set.

@@ -7,7 +7,7 @@ interface ModelRates {
   readonly cacheWrite: number
 }
 
-/** USD per million tokens from the locked pi-ai 1.7.0 DeepSeek catalog. Keep the provider graph out of Ink. */
+/** USD per million tokens from the locked pi-ai 1.8.0 DeepSeek catalog. Keep the provider graph out of Ink. */
 const DEEPSEEK_RATES: Readonly<Record<string, ModelRates>> = {
   'deepseek-flash': { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
   'deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },

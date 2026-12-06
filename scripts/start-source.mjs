@@ -35,7 +35,7 @@ if (existsSync(profile)) {
   }
 }
 const hostPackage = require.resolve('@deepseek-ai/dsh/package.json')
-if (JSON.parse(readFileSync(hostPackage, 'utf8')).version !== '0.2.3-alpha.3') throw new Error('Source entry requires pinned official Harness 0.2.3-alpha.3.')
+if (JSON.parse(readFileSync(hostPackage, 'utf8')).version !== '0.2.3-alpha.4') throw new Error('Source entry requires pinned official Harness 0.2.3-alpha.4.')
 const build = spawnSync(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['build'], { cwd: root, stdio: 'inherit' })
 if (build.status !== 0) process.exit(build.status ?? 1)
 // Development-only bundle metadata points directly at the freshly compiled

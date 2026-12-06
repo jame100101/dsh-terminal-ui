@@ -9,6 +9,9 @@ import { boot, createRuntimeResolution, PluginPackages, loadOverlayPatches } fro
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { createUserMessage, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { checkSessionLog } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readPermissionPresets, selectPermissionPreset, setPermissionDefault } from '../src/harness/permission-presets'
@@ -232,8 +235,8 @@ describe('official approval / cancel / durable resume roundtrip', () => {
       expect(await ctx.sessions.flush(created.agent.session)).toBe(true)
       const saved = await readTuiSession(ctx.sessionQuery, created.agent.id)
       // Replay into a separate in-memory Session verifies the public host override fold.
-      const { Session } = await import('@deepseek-ai/dsh-session')
-      const replay = Session.create(created.agent.id, saved.events, saved.session)
+      const log = checkSessionLog(created.agent.id, saved.session, saved.events, saved.inheritedEventCount, 'snapshot')
+      const replay = Session.fromData(new ArraySessionData(log), { mode: 'restore', projections: ctx.sessions.messageProjections })
       expect(ctx.approval.overrideOf(replay)).toBe('never')
       changeApprovalPolicy(ctx, created.agent, 'ask')
       created.agent.followup(prompt('ask this time'))

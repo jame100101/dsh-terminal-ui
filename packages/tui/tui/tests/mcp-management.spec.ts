@@ -13,7 +13,7 @@ describe('MCP profile edits',()=>{
     expect(()=>removeMcpEntry(before,'mcp-foreign')).toThrow('Only entries')
     expect(()=>appendMcpEntry(added,config)).toThrow('already exists')
   })
-  it('preserves the alpha.3 HTTP OAuth and tool discovery settings without materializing defaults', () => {
+  it('preserves the alpha.4 HTTP OAuth and tool discovery settings without materializing defaults', () => {
     const config = { serverName: 'fixture', transport: 'streamable-http', url: 'https://example.test/mcp',
       oauth: { credentialKey: 'mcp-client/fixture', clientId: 'test' }, toolLoading: 'on-demand',
       expandTemplates: false, catalogDescriptionMaxLength: 64, startupTimeoutMs: 3000, closeTimeoutMs: 2000 }

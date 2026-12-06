@@ -1,5 +1,5 @@
 import { sourceChildEnv } from '../../scripts/source-env.mjs'
-/** Real 0.2.3-alpha.3 host/Agent/persistence/TUI, keyless provider, disposable home only. */
+/** Real 0.2.3-alpha.4 host/Agent/persistence/TUI, keyless provider, disposable home only. */
 import assert from 'node:assert/strict'
 import { summarizeReleaseSoak } from './release-soak.mjs'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
@@ -65,7 +65,7 @@ const warmup=Math.min(60000,duration/4),tailSamples=samples.filter(x=>x.elapsedM
 const slope=linearSlopePerMinute(tailSamples.map(x=>({elapsedMs:x.elapsedMs,value:x.rssBytes})))
 if(slope>16*1024*1024)error??='Post-warmup RSS slope exceeded 16 MiB/min budget'
 latencies.sort((a,b)=>a-b)
-const report={toolPayloadBytes:Number(process.env.DSH_HOST_SOAK_TOOL_BYTES??0),pauseMs,heapSnapshotDiagnostic:Boolean(process.env.DSH_HOST_SOAK_HEAP_DIR),nodeEnv:process.env.DSH_HOST_SOAK_NODE_ENV??'production',forcedGcDiagnostic:process.env.DSH_HOST_SOAK_GC==='1',scope:'Real 0.2.3-alpha.3 Agent/Session/TUI with synthetic provider; optional official tool loop verifies disposable files; no network accounts or external child tools',withTools:process.env.DSH_HOST_SOAK_TOOLS==='1',platform:process.platform,requestedMs:duration,elapsedMs:Date.now()-started,rounds,switches,newSessions,bytes,exitCode,error,rssSlopeBytesPerMinute:slope,peakRssBytes:Math.max(0,...samples.map(x=>x.rssBytes)),peakHeapBytes:Math.max(0,...memory.map(x=>x.heapUsed)),peakAgents:Math.max(0,...memory.map(x=>x.agents??0)),peakSessions:Math.max(0,...memory.map(x=>x.sessions??0)),responseP95Ms:latencies[Math.floor(latencies.length*.95)]??null,samples,memory,...(error?{lastOutput:tail}:{})}
+const report={toolPayloadBytes:Number(process.env.DSH_HOST_SOAK_TOOL_BYTES??0),pauseMs,heapSnapshotDiagnostic:Boolean(process.env.DSH_HOST_SOAK_HEAP_DIR),nodeEnv:process.env.DSH_HOST_SOAK_NODE_ENV??'production',forcedGcDiagnostic:process.env.DSH_HOST_SOAK_GC==='1',scope:'Real 0.2.3-alpha.4 Agent/Session/TUI with synthetic provider; optional official tool loop verifies disposable files; no network accounts or external child tools',withTools:process.env.DSH_HOST_SOAK_TOOLS==='1',platform:process.platform,requestedMs:duration,elapsedMs:Date.now()-started,rounds,switches,newSessions,bytes,exitCode,error,rssSlopeBytesPerMinute:slope,peakRssBytes:Math.max(0,...samples.map(x=>x.rssBytes)),peakHeapBytes:Math.max(0,...memory.map(x=>x.heapUsed)),peakAgents:Math.max(0,...memory.map(x=>x.agents??0)),peakSessions:Math.max(0,...memory.map(x=>x.sessions??0)),responseP95Ms:latencies[Math.floor(latencies.length*.95)]??null,samples,memory,...(error?{lastOutput:tail}:{})}
 if (process.env.DSH_HOST_SOAK_RELEASE === '1') report.releaseCheck = summarizeReleaseSoak(report)
 await writeFile(out,JSON.stringify(report,null,2)+'\n');await rm(home,{recursive:true,force:true})
 console.log(JSON.stringify({...report,samples:samples.length,memory:memory.length,lastOutput:undefined}))
